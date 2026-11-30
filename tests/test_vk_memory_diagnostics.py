@@ -91,6 +91,7 @@ struct ANativeWindow;
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+''' + csrc.LOAD_PROFILE_OFF + csrc.PARALLEL_INLINE + r'''
 // Only the socketpair mock sees this Linux-only flag on macOS.
 #ifndef SOCK_CLOEXEC
 #define SOCK_CLOEXEC (1 << 24)
@@ -99,17 +100,18 @@ typedef struct AHardwareBuffer { int dummy; } AHardwareBuffer;
 typedef struct { uint32_t width, height, layers, format; uint64_t usage; uint32_t stride, rfu0; uint64_t rfu1; } AHardwareBuffer_Desc;
 #define AHARDWAREBUFFER_FORMAT_BLOB 33
 #define AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN 3
+#define AHARDWAREBUFFER_USAGE_CPU_WRITE_RARELY 32
 #define AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN 48
 #define AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER 16777216
 #define POOL_USAGE VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
-typedef struct { VkBuffer buf; VkDeviceMemory mem; AHardwareBuffer *ahb; int zero_copy; uint64_t boff; void *slab; uint32_t slot; uint64_t left; } vkpool_t;
+typedef struct { VkBuffer buf; VkDeviceMemory mem; AHardwareBuffer *ahb; int zero_copy, wc_coherent; uint64_t boff; void *slab; uint32_t slot; uint64_t left; } vkpool_t;
 static struct { VkDevice dev; } V;
 static int failure, released, closed, destroyed, freed, messages, swaps, anon, moved, allocs, quiet_rc, quiets, fixed_prot = PROT_READ | PROT_WRITE;
 typedef struct slab_t { int fd; uint8_t *map; VkBuffer buf; uint64_t slot_bytes; } slab_t;   // no slab and no kept buffer here: a hardware buffer of its own
 typedef struct { AHardwareBuffer *ahb; VkBuffer buf; VkDeviceMemory mem; } zcfree_t;
-static int slab_take(uint64_t size, slab_t **out, uint32_t *slot) { (void)size; (void)out; (void)slot; return 0; }
+static int slab_take(uint64_t size, int wc, slab_t **out, uint32_t *slot) { (void)size; (void)wc; (void)out; (void)slot; return 0; }
 static void slab_give(slab_t *s, uint32_t i, uint64_t fence) { (void)s; (void)i; (void)fence; assert(0); }
-static int zcf_take(uint64_t size, zcfree_t *out) { (void)size; (void)out; return 0; }
+static int zcf_take(uint64_t size, int wc, zcfree_t *out) { (void)size; (void)wc; (void)out; return 0; }
 static void zcf_free_now(const zcfree_t *e) { (void)e; assert(0); }
 static int nvn_dirty_quiet(const void *mem, size_t len) { (void)mem; (void)len; quiets++; return quiet_rc; }   // the tracker's answer before a buffer is taken
 static int swap_rc[4], nq; static size_t swap_done[4];   // answers for the next swaps (a queue), then fill as asked
@@ -196,7 +198,7 @@ int main(void) {
     for (failure = 0; failure <= 10; failure++) {
         for (int repeat = 0; repeat < 2; repeat++) {
             vkpool_t p = {0}; released = closed = destroyed = freed = anon = 0;
-            assert(pool_zero_copy(&p, memory, failure == 0 ? 0x100000000ull : 64, 0, NULL) == (failure < 7 ? -1 : -2));
+            assert(pool_zero_copy(&p, memory, failure == 0 ? 0x100000000ull : 64, 0, NULL, 0) == (failure < 7 ? -1 : -2));
             assert(!p.zero_copy && !p.left);
             assert(released == (failure >= 2));
             assert(closed == (failure < 3 ? 0 : failure < 5 ? 2 : 3));
@@ -208,37 +210,37 @@ int main(void) {
         }
     }
     failure = -1; released = closed = destroyed = 0; vkpool_t p = {0};
-    assert(pool_zero_copy(&p, memory, 64, 0, NULL) == 0 && p.zero_copy && p.ahb);
+    assert(pool_zero_copy(&p, memory, 64, 0, NULL, 0) == 0 && p.zero_copy && p.ahb && !p.wc_coherent);
     assert(closed == 3 && released == 0 && destroyed == 0 && memcmp(memory, temporary, 64) == 0 && !swaps);
     // a lazy pool backed while the game runs: the pages replaced under the tracker and mapped read-only for it; pages it does not hold are left alone
     fixed_prot = PROT_READ; released = closed = 0; memset(memory, 41, sizeof memory); vkpool_t l = {0};
-    assert(pool_zero_copy(&l, memory, 64, 1, NULL) == 0 && l.zero_copy && swaps == 1 && closed == 3 && !released && memcmp(memory, temporary, 64) == 0);
+    assert(pool_zero_copy(&l, memory, 64, 1, NULL, 1) == 0 && l.zero_copy && l.wc_coherent && swaps == 1 && closed == 3 && !released && memcmp(memory, temporary, 64) == 0);
     swap_rc[0] = 1; nq = 1; released = closed = 0; vkpool_t u = {0};
-    assert(pool_zero_copy(&u, memory, 64, 1, NULL) == 1 && !u.zero_copy && !u.buf && swaps == 2 && closed == 3 && released == 1);
+    assert(pool_zero_copy(&u, memory, 64, 1, NULL, 0) == 1 && !u.zero_copy && !u.buf && swaps == 2 && closed == 3 && released == 1);
     swap_rc[0] = -1; nq = 1; released = 0; vkpool_t b = {0};
-    assert(pool_zero_copy(&b, memory, 64, 1, NULL) == -1 && !b.zero_copy && released == 1 && swaps == 3);
+    assert(pool_zero_copy(&b, memory, 64, 1, NULL, 0) == -1 && !b.zero_copy && released == 1 && swaps == 3);
     // written by the host lately: nothing swapped, try later (2), nothing to put back
     swap_rc[0] = 2; nq = 1; released = anon = 0; vkpool_t w = {0};
-    assert(pool_zero_copy(&w, memory, 64, 1, NULL) == 2 && !w.zero_copy && !w.left && released == 1 && swaps == 4 && !anon);
+    assert(pool_zero_copy(&w, memory, 64, 1, NULL, 0) == 2 && !w.zero_copy && !w.left && released == 1 && swaps == 4 && !anon);
     // a swap failing after its first 32 bytes: those go back to anonymous pages under the tracker (a second swap with zc_anon_fill), then the buffer is dropped
     memset(memory, 57, sizeof memory); swap_rc[0] = -6; swap_done[0] = 32; nq = 1; released = anon = moved = 0; vkpool_t h = {0};
-    assert(pool_zero_copy(&h, memory, 64, 1, NULL) == -1 && !h.zero_copy && !h.left && swaps == 6 && anon == 1 && moved == 1 && released == 1);
+    assert(pool_zero_copy(&h, memory, 64, 1, NULL, 0) == -1 && !h.zero_copy && !h.left && swaps == 6 && anon == 1 && moved == 1 && released == 1);
     for (int i = 0; i < 64; i++) assert(memory[i] == 57);
     // and when that cannot be done now (the host wrote into the pool meanwhile): left says how much stays on the dropped buffer's pages
     swap_rc[0] = -6; swap_done[0] = 32; swap_rc[1] = 2; swap_done[1] = 0; nq = 2; released = anon = moved = 0; vkpool_t k = {0};
-    assert(pool_zero_copy(&k, memory, 64, 1, NULL) == -1 && k.left == 32 && swaps == 8 && !moved && released == 1);
+    assert(pool_zero_copy(&k, memory, 64, 1, NULL, 0) == -1 && k.left == 32 && swaps == 8 && !moved && released == 1);
     // the put-back itself stopping part way (16 of the 48 bytes back): left is a length from mem, so it covers the 32 still on the buffer's pages (copy_back reads it from mem)
     swap_rc[0] = -6; swap_done[0] = 48; swap_rc[1] = -6; swap_done[1] = 16; nq = 2; released = 0; vkpool_t s = {0};
-    assert(pool_zero_copy(&s, memory, 64, 1, NULL) == -1 && s.left == 48 && swaps == 10 && released == 1);
+    assert(pool_zero_copy(&s, memory, 64, 1, NULL, 0) == -1 && s.left == 48 && swaps == 10 && released == 1);
     // the tracker says try later (the host wrote into the pool lately) or that it does not hold the pages: answered before any slot, kept buffer or allocation is taken
     quiet_rc = 2; released = allocs = closed = 0; int q0 = quiets; vkpool_t lt = {0};
-    assert(pool_zero_copy(&lt, memory, 64, 1, NULL) == 2 && quiets == q0 + 1 && !allocs && !released && !closed && swaps == 10 && !lt.left && !lt.zero_copy);
+    assert(pool_zero_copy(&lt, memory, 64, 1, NULL, 0) == 2 && quiets == q0 + 1 && !allocs && !released && !closed && swaps == 10 && !lt.left && !lt.zero_copy);
     quiet_rc = 1; vkpool_t un = {0};
-    assert(pool_zero_copy(&un, memory, 64, 1, NULL) == 1 && !allocs && !released && swaps == 10);
+    assert(pool_zero_copy(&un, memory, 64, 1, NULL, 0) == 1 && !allocs && !released && swaps == 10);
     quiet_rc = 0;
     // an import failing after a lazy pool's swap: the whole pool goes back the same way
     failure = 10; released = anon = moved = freed = 0; vkpool_t f = {0};
-    assert(pool_zero_copy(&f, memory, 64, 1, NULL) == -2 && !f.left && freed == 1 && moved == 1 && swaps == 12 && released == 1);
+    assert(pool_zero_copy(&f, memory, 64, 1, NULL, 0) == -2 && !f.left && freed == 1 && moved == 1 && swaps == 12 && released == 1);
     failure = -1;
     uint64_t t = mem_diag_ns(); mem_diag_note(1, t, 1048576);
     assert(strstr(last, "cpu-to-gpu: last 1.00 ms / 1.00 MiB, mean 1.00 ms / 1.00 MiB (1 calls)"));
