@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Compatibility & Tested Devices
+    url: https://github.com/OWNER/NXUnbound/blob/main/docs/COMPATIBILITY_MATRIX.md
+    about: Check current GPU and game compatibility status before opening a report.
+  - name: Installation & Troubleshooting Guide
+    url: https://github.com/OWNER/NXUnbound/blob/main/packaging/INSTALL.md
+    about: Read setup instructions, common errors (such as 0x1803 headroom), and save backup tips.

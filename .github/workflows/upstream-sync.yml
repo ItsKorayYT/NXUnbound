@@ -1,0 +1,155 @@
+name: Upstream Sync Check
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      prepare_pr:
+        description: Publish a draft PR after verification and environment approval
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nxunbound-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    outputs:
+      eligible: ${{ steps.report.outputs.eligible }}
+      base_sha: ${{ steps.report.outputs.base_sha }}
+      upstream_sha: ${{ steps.report.outputs.upstream_sha }}
+      baseline: ${{ steps.report.outputs.baseline }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Analyze upstream in a separate tracking ref
+        id: report
+        run: |
+          python devtools/upstream_sync.py --fetch --report-md sync_report.md --report-json sync_report.json
+          cat sync_report.md >> "$GITHUB_STEP_SUMMARY"
+          python - <<'PY'
+          import json, os
+          report = json.load(open('sync_report.json', encoding='utf-8'))
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              out.write(f"eligible={str(report['auto_pr_safe']).lower()}\n")
+              out.write(f"base_sha={report['base_sha']}\n")
+              out.write(f"upstream_sha={report['upstream_sha']}\n")
+              out.write(f"baseline={report['merge_base']}\n")
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: upstream-sync-report
+          path: |
+            sync_report.md
+            sync_report.json
+
+  verify:
+    needs: report
+    if: needs.report.outputs.eligible == 'true'
+    runs-on: ubuntu-latest
+    env:
+      UPSTREAM_SHA: ${{ needs.report.outputs.upstream_sha }}
+      UPSTREAM_BASELINE: ${{ needs.report.outputs.baseline }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.report.outputs.base_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Prepare profile-only integration candidate
+        id: merge
+        run: |
+          git fetch --no-tags https://github.com/shirai91/nx2android.git refs/heads/main
+          git merge-base --is-ancestor "$UPSTREAM_SHA" FETCH_HEAD
+          tree=$(git merge-tree --write-tree --merge-base="$UPSTREAM_BASELINE" HEAD "$UPSTREAM_SHA")
+          git restore --source="$tree" --staged --worktree -- .
+          git diff --cached --name-only | python -c 'import re,sys; paths=sys.stdin.read().splitlines(); assert all(re.fullmatch(r"nxnative/dm/games/0100[0-9A-F]{12}/(?:[A-Za-z0-9_-]+\.tsv|README\.md)", p) for p in paths), paths'
+          printf '%s\n' "$UPSTREAM_SHA" > data/upstream-baseline.txt
+          python docs/gen_tables.py
+          git add -A
+          git -c user.name='NXUnbound Sync' -c user.email='nxunbound-sync@users.noreply.github.com' \
+            commit -m "chore(sync): integrate reviewed profiles from ${UPSTREAM_SHA:0:12}"
+      - name: Test compatibility, privacy and runtime regressions
+        run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover tests
+      - name: Verify architecture and generated docs
+        if: ${{ !cancelled() && steps.merge.outcome == 'success' }}
+        run: |
+          python tests/arch_rules.py
+          python docs/gen_tables.py --check
+      - name: Build Android host with NDK r27c
+        if: ${{ !cancelled() && steps.merge.outcome == 'success' }}
+        run: |
+          sdkmanager 'ndk;27.2.12479018'
+          python nxnative/dm/android/build.py --game 01006B601380E000 \
+            --ndk "$ANDROID_HOME/ndk/27.2.12479018" --out "$RUNNER_TEMP/host-release" --lib --release --jobs 4
+      - name: Bundle verified integration commit for review
+        run: |
+          git branch sync/verified-candidate HEAD
+          git bundle create "$RUNNER_TEMP/candidate.bundle" refs/heads/sync/verified-candidate
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verified-upstream-candidate
+          path: ${{ runner.temp }}/candidate.bundle
+
+  draft:
+    needs: [report, verify]
+    if: github.event_name == 'workflow_dispatch' && inputs.prepare_pr && vars.NXUNBOUND_SYNC_DRAFTS == 'true'
+    runs-on: ubuntu-latest
+    environment: upstream-draft-review
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BASE_BRANCH: ${{ github.event.repository.default_branch }}
+      BASE_SHA: ${{ needs.report.outputs.base_sha }}
+      UPSTREAM_SHA: ${{ needs.report.outputs.upstream_sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.report.outputs.base_sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-upstream-candidate
+          path: ${{ runner.temp }}/verified
+      - uses: actions/download-artifact@v4
+        with:
+          name: upstream-sync-report
+          path: ${{ runner.temp }}/report
+      - name: Open a draft from the verified commit
+        run: |
+          git fetch --no-tags origin "refs/heads/$BASE_BRANCH"
+          test "$(git rev-parse FETCH_HEAD)" = "$BASE_SHA"
+          git fetch "$RUNNER_TEMP/verified/candidate.bundle" refs/heads/sync/verified-candidate
+          candidate=$(git rev-parse FETCH_HEAD)
+          test "$(git show -s --format=%P "$candidate")" = "$BASE_SHA"
+          test "$(git show "$candidate:data/upstream-baseline.txt")" = "$UPSTREAM_SHA"
+          branch="sync/upstream-${BASE_SHA:0:12}-${UPSTREAM_SHA:0:12}"
+          existing=$(git ls-remote --heads origin "refs/heads/$branch" | cut -f1)
+          if [ -z "$existing" ]; then
+            git push origin "$candidate:refs/heads/$branch"
+          else
+            test "$existing" = "$candidate"
+          fi
+          if [ "$(gh pr list --state all --head "$branch" --json number --jq length)" = 0 ]; then
+            gh pr create --draft --base "$BASE_BRANCH" --head "$branch" \
+              --title "Review upstream profiles at ${UPSTREAM_SHA:0:12}" --body-file "$RUNNER_TEMP/report/sync_report.md"
+          fi

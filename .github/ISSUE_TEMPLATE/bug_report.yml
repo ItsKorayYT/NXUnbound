@@ -1,0 +1,69 @@
+name: Bug Report
+description: Report a crash, rendering defect, performance regression, or desktop tool error in NXUnbound.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue with **NXUnbound**.
+        **Legal reminder:** Never upload, attach, or link game dumps (`NSP`/`XCI`/`NSZ`/`XCZ`), `prod.keys`, `title.keys`, console firmware, or generated game APKs.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Android Runtime / Vulkan Backend (ARM Mali)
+        - Android Runtime / Vulkan Backend (Adreno / Xclipse / Other)
+        - Android Overlay / Pause Menu / Input
+        - Desktop App (GUI)
+        - Porting Pipeline (CLI / porter)
+        - Build / Packaging / Release Archive
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NXUnbound Version or Git Commit
+      placeholder: "e.g., v0.5.0-rc1 or commit hash"
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Device, GPU, and Vulkan Driver
+      description: Include Android version, SoC/GPU, and stock vs custom driver version.
+      placeholder: |
+        - Device & Android version:
+        - SoC / GPU (e.g., Dimensity 9500 / ARM Mali-G1-Ultra MC12):
+        - Vulkan driver (stock version or Turnip version):
+        - Desktop OS (if reporting a GUI/porter issue):
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game, Title ID, and Version (if applicable)
+      placeholder: "e.g., Game Name (0100XXXXXXXXXXXX), v1.0.0"
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened & Steps to Reproduce
+      placeholder: Describe the exact scene, options enabled, expected behavior, and actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Log Excerpts (Sanitized)
+      description: Paste relevant lines from `log.txt`, build log, or `perf_recorder_summary.txt`. Remove any personal paths, device serials, or IP addresses.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-submission Checklist
+      options:
+        - label: I have confirmed no keys, game files, firmware, or APKs are attached.
+          required: true
+        - label: I checked existing issues and docs/COMPATIBILITY_MATRIX.md.
+          required: true

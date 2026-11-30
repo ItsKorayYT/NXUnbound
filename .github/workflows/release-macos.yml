@@ -1,0 +1,29 @@
+# Manual build artifacts for review. Public beta publication uploads the verified assets separately.
+name: macOS release
+
+on:
+  workflow_dispatch:   # a test build of the branch, kept as the run's artifact
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the tags: git describe names the bundle
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: python -m unittest discover tests
+      - run: python packaging/build_bundle.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nxunbound-macos
+          path: |
+            dist/nxunbound-*-macos-*.zip
+            dist/nxunbound-*-macos-*-deps.txt
+            dist/nxunbound-*-source.tar.gz

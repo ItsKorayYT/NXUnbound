@@ -1,0 +1,1615 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# NXUnbound desktop application: modern dark-first UI over the headless `porter` pipeline.
+#   Port Game     pick a Switch game folder or dump (porter inspect), configure options, build & install (porter port --progress json)
+#   Setup & Tools inspect required toolchains (porter doctor), one-click tool downloads (porter tools --download), and saved settings (porter.config)
+#   Game Library  searchable catalog of supported Android profiles (porter profiles --json)
+#   Save Manager  transfer game saves between an Android device and this PC (porter saves)
+import html, os, time
+from pathlib import Path
+
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPixmap
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit,
+                               QProgressBar, QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget,
+                               QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+
+from porter import __version__, config
+from gui.dialogs import GameDetailDialog, UpdateDialog
+from gui.runner import Porter, call_json
+from gui.theme import COLORS, STATUS_COLOUR, apply_theme
+
+LANGUAGES = [
+    ('', 'English (default)'), ('ja', 'Japanese'), ('fr', 'French'), ('de', 'German'),
+    ('it', 'Italian'), ('es', 'Spanish'), ('nl', 'Dutch'), ('pt', 'Portuguese'),
+    ('ru', 'Russian'), ('ko', 'Korean'), ('zh-Hans', 'Chinese (Simplified)'),
+    ('zh-Hant', 'Chinese (Traditional)'),
+]
+
+
+def hms(s):
+    s = int(s or 0)
+    return f'{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}' if s >= 3600 else f'{s // 60}:{s % 60:02d}'
+
+
+def size(b):
+    for u, d in (('GB', 2**30), ('MB', 2**20), ('KB', 2**10)):
+        if b >= d:
+            return f'{b / d:.1f} {u}'
+    return f'{b} B'
+
+
+def mono_font(pt=9):
+    return QFont('Cascadia Code' if os.name == 'nt' else 'Menlo', pt)
+
+
+def make_card(parent=None, pad=16, spacing=10):
+    card = QFrame(parent)
+    card.setProperty('card', True)
+    lay = QVBoxLayout(card)
+    lay.setContentsMargins(pad, pad, pad, pad)
+    lay.setSpacing(spacing)
+    return card, lay
+
+
+def make_page_header(title, subtitle):
+    w = QWidget()
+    lay = QVBoxLayout(w)
+    lay.setContentsMargins(0, 0, 0, 4)
+    lay.setSpacing(3)
+    t = QLabel(title)
+    t.setObjectName('PageTitle')
+    s = QLabel(subtitle)
+    s.setObjectName('PageSubtitle')
+    s.setWordWrap(True)
+    lay.addWidget(t)
+    lay.addWidget(s)
+    return w
+
+
+def section_label(text):
+    lbl = QLabel(text.upper())
+    lbl.setObjectName('SectionTitle')
+    return lbl
+
+
+def path_row(edit, pick, pick2=None, label2=None):
+    w = QWidget()
+    h = QHBoxLayout(w)
+    h.setContentsMargins(0, 0, 0, 0)
+    h.setSpacing(8)
+    b = QPushButton('Browse…')
+    b.clicked.connect(pick)
+    h.addWidget(edit, 1)
+    h.addWidget(b)
+    if pick2:
+        b2 = QPushButton(label2)
+        b2.clicked.connect(pick2)
+        h.addWidget(b2)
+    return w
+
+
+def with_info(field, tip):
+    w = QWidget()
+    h = QHBoxLayout(w)
+    h.setContentsMargins(0, 0, 0, 0)
+    h.setSpacing(6)
+    badge = QLabel('i')
+    badge.setAlignment(Qt.AlignCenter)
+    badge.setFixedSize(18, 18)
+    badge.setStyleSheet(
+        f'background:{COLORS["control"]}; color:{COLORS["accent_soft"]}; '
+        f'border:1px solid {COLORS["border_strong"]}; border-radius:9px; font-size:11px; font-weight:700;'
+    )
+    badge.setCursor(Qt.WhatsThisCursor)
+    badge.setToolTip(tip)
+    field.setToolTip(tip)
+    h.addWidget(field)
+    h.addWidget(badge)
+    h.addStretch(1)
+    return w
+
+
+def sd_warning():
+    w = QWidget()
+    h = QHBoxLayout(w)
+    h.setContentsMargins(6, 2, 8, 2)
+    h.setSpacing(6)
+    w.setStyleSheet(f'background:{COLORS["warn_bg"]}; border:1px solid rgba(251,191,36,0.35); border-radius:6px;')
+    t = QLabel(f'<span style="color:{COLORS["warn"]}; font-size:12px;"><b>Slow</b> to install &amp; uninstall</span>')
+    t.setTextFormat(Qt.RichText)
+    w.setToolTip('Installing writes many GB to the SD card and uninstalling deletes them again; internal storage is much faster.')
+    h.addWidget(t)
+    w.setVisible(False)
+    return w
+
+
+# ---------------- Port Game ----------------
+class PortTab(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win, self.info, self.result, self.items, self.t0 = win, None, None, {}, 0
+        self.cancelled = False
+        self._preset = 'recommended'
+        self._rec = None
+        self._recommendation_request = 0
+        self._applying_rec = False
+        self.porter = Porter(self)
+        self.porter.event.connect(self.on_event)
+        self.porter.finished.connect(self.on_finished)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        scroll.setWidget(body)
+        root.addWidget(scroll)
+        outer = QVBoxLayout(body)
+        outer.setContentsMargins(24, 18, 24, 18)
+        outer.setSpacing(12)
+        outer.addWidget(make_page_header(
+            'Port Game',
+            'Select your Switch game dump, apply hardware-aware recommended settings, and package a native Android APK + data pack.',
+        ))
+
+        # ---- 1. Source Game Card ----
+        src_card, src_lay = make_card(pad=14, spacing=8)
+        src_lay.addWidget(section_label('Source Game'))
+        self.folder = QLineEdit()
+        self.folder.setPlaceholderText('Select a game folder or single merged dump (.nsp, .xci, .nsz, .xcz)…')
+        self.folder.editingFinished.connect(self.inspect)
+        src_lay.addWidget(path_row(self.folder, self.pick_folder, self.pick_dump, 'Select File…'))
+
+        card_well = QFrame()
+        card_well.setProperty('well', True)
+        cw_lay = QVBoxLayout(card_well)
+        cw_lay.setContentsMargins(12, 10, 12, 10)
+        self.card = QLabel(
+            f'<span style="color:{COLORS["text_secondary"]}">Choose a game folder or dump file above to inspect its title ID, updates, DLC, and Android compatibility.</span>'
+        )
+        self.card.setWordWrap(True)
+        self.card.setTextFormat(Qt.RichText)
+        self.card.setMinimumHeight(40)
+        cw_lay.addWidget(self.card)
+        src_lay.addWidget(card_well)
+        outer.addWidget(src_card)
+
+        # ---- 2. Hardware-Aware Recommended Configuration Card ----
+        rec_card, rec_lay = make_card(pad=14, spacing=9)
+        rec_hdr = QHBoxLayout()
+        rec_hdr.setSpacing(10)
+        rec_hdr.addWidget(section_label('Recommended Configuration'))
+        rec_hdr.addStretch(1)
+        self.hw_badge = QLabel(f'<span style="color:{COLORS["text_secondary"]}">Device: checking ADB…</span>')
+        self.hw_badge.setTextFormat(Qt.RichText)
+        self.detect_btn = QPushButton('Detect Device')
+        self.detect_btn.clicked.connect(self.detect_device)
+        rec_hdr.addWidget(self.hw_badge)
+        rec_hdr.addWidget(self.detect_btn)
+        rec_lay.addLayout(rec_hdr)
+
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(8)
+        self._preset_pills = {}
+        for key, label in (
+            ('recommended', 'Recommended'),
+            ('performance', 'Performance'),
+            ('battery', 'Battery Saver'),
+            ('custom', 'Custom'),
+        ):
+            b = QPushButton(label)
+            b.setProperty('variant', 'pill')
+            b.setCheckable(True)
+            b.setChecked(key == 'recommended')
+            b.clicked.connect(lambda _=False, k=key: self.select_preset(k))
+            self._preset_pills[key] = b
+            preset_row.addWidget(b)
+        preset_row.addStretch(1)
+        self.apply_rec_btn = QPushButton('Apply Recommended Settings')
+        self.apply_rec_btn.setProperty('variant', 'primary')
+        self.apply_rec_btn.clicked.connect(self.apply_recommended)
+        self.apply_rec_btn.setEnabled(False)
+        preset_row.addWidget(self.apply_rec_btn)
+        rec_lay.addLayout(preset_row)
+
+        rec_well = QFrame()
+        rec_well.setProperty('well', True)
+        rw_lay = QVBoxLayout(rec_well)
+        rw_lay.setContentsMargins(12, 9, 12, 9)
+        self.rec_summary = QLabel(
+            f'<span style="color:{COLORS["text_secondary"]}">Connect an Android device via ADB or select a game dump to compute hardware-aware Vulkan and runtime recommendations.</span>'
+        )
+        self.rec_summary.setWordWrap(True)
+        self.rec_summary.setTextFormat(Qt.RichText)
+        rw_lay.addWidget(self.rec_summary)
+        rec_lay.addWidget(rec_well)
+        outer.addWidget(rec_card)
+
+        # ---- 3. Build & Device Options Card ----
+        opt_card, opt_lay = make_card(pad=14, spacing=10)
+        opt_lay.addWidget(section_label('Build & Device Options'))
+
+        core_grid = QGridLayout()
+        core_grid.setHorizontalSpacing(14)
+        core_grid.setVerticalSpacing(8)
+        core_grid.setColumnStretch(1, 1)
+        core_grid.setColumnStretch(3, 1)
+
+        self.app_name = QLineEdit()
+        self.app_name.setPlaceholderText('Automatic (game title)')
+        self.language = QComboBox()
+        for code, name in LANGUAGES:
+            self.language.addItem(name, code)
+        self.language.addItem('Follow Android system language', 'system')
+        self.out = QLineEdit()
+        self.out.setPlaceholderText('Same as game folder')
+
+        self.install = QCheckBox('Install when done')
+        self.device = QComboBox()
+        self.device.setMinimumWidth(220)
+        refresh = QPushButton('Refresh')
+        refresh.clicked.connect(self.refresh_devices)
+        dev = QWidget()
+        dh = QHBoxLayout(dev)
+        dh.setContentsMargins(0, 0, 0, 0)
+        dh.setSpacing(8)
+        dh.addWidget(self.install)
+        dh.addWidget(self.device, 1)
+        dh.addWidget(refresh)
+
+        core_grid.addWidget(QLabel('App name'), 0, 0)
+        core_grid.addWidget(self.app_name, 0, 1)
+        core_grid.addWidget(QLabel('Language'), 0, 2)
+        core_grid.addWidget(self.language, 0, 3)
+        core_grid.addWidget(QLabel('Output folder'), 1, 0)
+        core_grid.addWidget(path_row(self.out, self.pick_out), 1, 1)
+        core_grid.addWidget(QLabel('Device'), 1, 2)
+        core_grid.addWidget(dev, 1, 3)
+        opt_lay.addLayout(core_grid)
+
+        # Runtime performance tuning row (populated by presets or manual Custom overrides)
+        tune_row = QHBoxLayout()
+        tune_row.setSpacing(12)
+        self.render_mode = QComboBox()
+        self.render_mode.addItem('Auto (profile default)', 'auto')
+        self.render_mode.addItem('Docked (1080p)', 'docked')
+        self.render_mode.addItem('Handheld (720p)', 'handheld')
+        self.fps_pin = QComboBox()
+        self.fps_pin.addItem('Profile default', 0)
+        self.fps_pin.addItem('60 FPS', 60)
+        self.fps_pin.addItem('40 FPS', 40)
+        self.fps_pin.addItem('30 FPS', 30)
+        self.super_res = QComboBox()
+        self.super_res.addItem('Auto', 'auto')
+        self.super_res.addItem('On (SGSR)', 'on')
+        self.super_res.addItem('Off', 'off')
+        for combo in (self.render_mode, self.fps_pin, self.super_res):
+            combo.currentIndexChanged.connect(self._on_manual_override)
+        tune_row.addWidget(QLabel('Render mode'))
+        tune_row.addWidget(self.render_mode, 1)
+        tune_row.addWidget(QLabel('Frame pacing'))
+        tune_row.addWidget(self.fps_pin, 1)
+        tune_row.addWidget(QLabel('Super resolution'))
+        tune_row.addWidget(self.super_res, 1)
+
+        # Quick runtime toggles row
+        quick_row = QHBoxLayout()
+        quick_row.setSpacing(18)
+        self.fps60 = QCheckBox('60 FPS target')
+        self.fps60.setToolTip('Use the profile\'s 60 FPS cap, or fetch the community FPSLocker-Warehouse config for this build from GitHub.')
+        self.mt_replay = QCheckBox('Multithread replay')
+        self.mt_replay.setToolTip('Record the game\'s Vulkan commands on a dedicated thread (can regress ARM Mali vs Phase 4 sync replay + EARLY_KICK).')
+        self.touch = QCheckBox('Touch-first game')
+        self.touch.setToolTip('Start with the on-screen gamepad hidden so touches pass directly to the game; the pause menu can re-enable it.')
+        self.experimental = QCheckBox('Allow experimental / unported titles')
+        self.experimental.setToolTip('Enable porting titles without a verified Android profile yet (may not boot).')
+        self.experimental.toggled.connect(lambda _: self.update_port_button())
+        self.fps60.toggled.connect(self._on_manual_override)
+        self.mt_replay.toggled.connect(self._on_override_check)
+        self.touch.toggled.connect(self._on_manual_override)
+        for cb in (self.fps60, self.mt_replay, self.touch, self.experimental):
+            quick_row.addWidget(cb)
+        quick_row.addStretch(1)
+
+        # Collapsible Advanced & Packaging Options
+        self.adv_toggle = QPushButton('+  Advanced options')
+        self.adv_toggle.setProperty('variant', 'disclosure')
+        self.adv_toggle.setCheckable(True)
+        self.adv_toggle.setChecked(False)
+        self.adv_toggle.toggled.connect(self._toggle_advanced)
+        opt_lay.addWidget(self.adv_toggle)
+
+        self.adv_box = QFrame()
+        self.adv_box.setProperty('well', True)
+        self.adv_box.setVisible(False)
+        adv_form = QFormLayout(self.adv_box)
+        adv_form.setContentsMargins(14, 12, 14, 12)
+        adv_form.setHorizontalSpacing(14)
+        adv_form.setVerticalSpacing(8)
+
+        self.replace_signer = QCheckBox('Replace app signed with a different key (uninstalls existing app and clears its saves)')
+        self.romfs_at = QLineEdit()
+        self.romfs_at.setPlaceholderText('Keep device default (or "app" to move RomFS back to internal app folder)')
+        romfs_tip = (
+            'A folder on the device that already holds this game version\'s RomFS (e.g. /sdcard/<dump>/romfs),\n'
+            'avoiding a 7–18 GB duplicate copy. Empty keeps the current location; "app" moves it back to internal storage.'
+        )
+        self.romfs_push = QCheckBox('Push RomFS into the target device folder (adds files, never deletes)')
+        self.romfs_sd = QCheckBox('Store bulky RomFS data on portable SD card')
+        self.romfs_sd_warn = sd_warning()
+        self.romfs_sd.toggled.connect(
+            lambda on: (self.romfs_at.setEnabled(not on), self.romfs_push.setEnabled(not on), self.romfs_sd_warn.setVisible(on))
+        )
+        romfs = with_info(self.romfs_at, romfs_tip)
+        romfs.layout().setStretch(0, 1)
+
+        self.package = QLineEdit()
+        self.package.setPlaceholderText('Profile default (e.g. org.nx2a.<game>)')
+        self.package.setToolTip('Install alongside another build under a custom Android package name with separate saves.')
+        self.vercode = QSpinBox()
+        self.vercode.setRange(0, 65535)
+        self.vercode.setSpecialValueText('none')
+        self.vercode.setMaximumWidth(120)
+        self.vercode.setToolTip('Added to the APK versionCode to allow upgrading over a previous rebuild while keeping saves.')
+        self.headroom = QSpinBox()
+        self.headroom.setRange(-1, 48)
+        self.headroom.setSpecialValueText('Auto')
+        self.headroom.setValue(-1)
+        self.headroom.setSuffix(' GB')
+        self.headroom.setMaximumWidth(120)
+        headroom = with_info(
+            self.headroom,
+            'Extra virtual address space (alias region) for titles hitting AllocateAddressRegion refused (0x1803).\n'
+            'Uses zero physical RAM and does not affect speed.',
+        )
+        self.driver = QLineEdit()
+        self.driver.setPlaceholderText('Game profile default (enter “system” for the stock driver)')
+        self.driver.setToolTip('Optional custom Vulkan driver library (.so) to bundle in the APK (e.g. Mesa Turnip on Adreno).')
+        self.driver.editingFinished.connect(lambda: self._on_override_check() if self.driver.isModified() else None)
+        self.shared_font = QLineEdit()
+        self.shared_font.setPlaceholderText('Device Roboto (optional CJK .ttf)')
+        self.shared_font.setToolTip('Optional TrueType font (.ttf) packed as the system font for games needing CJK glyphs.')
+        self.no_menu_button = QCheckBox('Hide on-screen menu button (open pause menu with Back gesture or controller Home/Menu)')
+        self.debug = QCheckBox('Development build (debuggable APK, symbols, DM_CTL control hooks)')
+        self.debug.toggled.connect(lambda _: self.refresh_recommendation())
+
+        sd_row = QWidget()
+        sr = QHBoxLayout(sd_row)
+        sr.setContentsMargins(0, 0, 0, 0)
+        sr.setSpacing(10)
+        sr.addWidget(self.romfs_sd)
+        sr.addWidget(self.romfs_sd_warn)
+        sr.addStretch(1)
+
+        pkg_row = QWidget()
+        pr = QHBoxLayout(pkg_row)
+        pr.setContentsMargins(0, 0, 0, 0)
+        pr.setSpacing(12)
+        pr.addWidget(self.package, 1)
+        pr.addWidget(QLabel('versionCode offset'))
+        pr.addWidget(self.vercode)
+        pr.addWidget(QLabel('Extra address space'))
+        pr.addWidget(headroom)
+
+        adv_form.addRow(tune_row)
+        adv_form.addRow(quick_row)
+        adv_form.addRow('Package & ABI', pkg_row)
+        adv_form.addRow('RomFS path', romfs)
+        adv_form.addRow('', self.romfs_push)
+        adv_form.addRow('', sd_row)
+        adv_form.addRow('Vulkan driver', path_row(self.driver, self.pick_driver))
+        adv_form.addRow('System font', path_row(self.shared_font, self.pick_shared_font))
+        adv_form.addRow('', self.no_menu_button)
+        adv_form.addRow('', self.replace_signer)
+        adv_form.addRow('', self.debug)
+        opt_lay.addWidget(self.adv_box)
+        outer.addWidget(opt_card)
+
+        # ---- 3. Build Progress & Diagnostics Card ----
+        run_card, run_lay = make_card(pad=16, spacing=10)
+        bar = QHBoxLayout()
+        bar.setSpacing(10)
+        self.port_btn = QPushButton('Port Game')
+        self.port_btn.setProperty('variant', 'primary')
+        self.port_btn.setEnabled(False)
+        self.port_btn.setMinimumHeight(38)
+        self.port_btn.setMinimumWidth(140)
+        self.port_btn.clicked.connect(self.start)
+
+        self.cancel_btn = QPushButton('Cancel')
+        self.cancel_btn.setProperty('variant', 'danger')
+        self.cancel_btn.setEnabled(False)
+        self.cancel_btn.setMinimumHeight(38)
+        self.cancel_btn.clicked.connect(self.cancel)
+
+        self.open_btn = QPushButton('Open Output')
+        self.open_btn.setEnabled(False)
+        self.open_btn.clicked.connect(self.open_out)
+        self.inst_btn = QPushButton('Install on Device')
+        self.inst_btn.setEnabled(False)
+        self.inst_btn.clicked.connect(self.install_now)
+        self.copy_log_btn = QPushButton('Copy Log')
+        self.copy_log_btn.clicked.connect(self.copy_log)
+
+        bar.addWidget(self.port_btn)
+        bar.addWidget(self.cancel_btn)
+        bar.addStretch(1)
+        bar.addWidget(self.copy_log_btn)
+        bar.addWidget(self.open_btn)
+        bar.addWidget(self.inst_btn)
+        run_lay.addLayout(bar)
+
+        status_row = QHBoxLayout()
+        self.step = QLabel('Idle · Select a game above to begin.')
+        self.step.setObjectName('MutedHint')
+        status_row.addWidget(self.step, 1)
+        run_lay.addLayout(status_row)
+
+        self.prog = QProgressBar()
+        self.prog.setTextVisible(True)
+        self.prog.setRange(0, 1000)
+        self.prog.setValue(0)
+        self.prog.setFormat('%p%')
+        run_lay.addWidget(self.prog)
+
+        split = QSplitter(Qt.Horizontal)
+        self.stages = QTreeWidget()
+        self.stages.setHeaderLabels(['', 'Pipeline Stage', 'Summary', 'Time'])
+        self.stages.setRootIsDecorated(False)
+        self.stages.setAlternatingRowColors(True)
+        hh = self.stages.header()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.Stretch)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setFont(mono_font(9))
+        self.log.setMaximumBlockCount(20000)
+        self.log.setPlaceholderText('Build output and diagnostics will appear here…')
+        split.addWidget(self.stages)
+        split.addWidget(self.log)
+        split.setSizes([430, 470])
+        split.setMinimumHeight(125)
+        run_lay.addWidget(split, 1)
+        outer.addWidget(run_card, 1)
+
+        self.tick = QTimer(self)
+        self.tick.timeout.connect(self.on_tick)
+        self.tick.start(1000)
+        self.device.currentIndexChanged.connect(lambda _: self.detect_device())
+        self.refresh_devices()
+
+    def _toggle_advanced(self, on):
+        self.adv_box.setVisible(on)
+        self.adv_toggle.setText(('−' if on else '+') + '  Advanced options')
+
+    def copy_log(self):
+        QApplication.clipboard().setText(self.log.toPlainText())
+        self.step.setText('Build log copied to clipboard.')
+
+    # ---- hardware detection & recommended settings ----
+    def select_preset(self, key):
+        self._preset = key
+        for k, b in self._preset_pills.items():
+            b.setChecked(k == key)
+        self.refresh_recommendation()
+
+    def _on_manual_override(self, *_):
+        if self._applying_rec:
+            return
+        if self._preset != 'custom':
+            self.select_preset('custom')
+
+    def _on_override_check(self, *_):
+        if not self._applying_rec:
+            if self._preset != 'custom':
+                self.select_preset('custom')
+            else:
+                self.refresh_recommendation()
+
+    def detect_device(self):
+        self.hw_badge.setText(f'<span style="color:{COLORS["accent_soft"]}">Detecting device…</span>')
+        self.refresh_recommendation()
+
+    def _show_hardware(self, caps):
+        if isinstance(caps, dict) and caps.get('connected'):
+            ram_gb = f'{caps["ram_total_gb"]:.0f} GB RAM' if caps.get('ram_total_gb') else ''
+            parts = [p for p in (caps.get('model'), caps.get('gpu_family'), ram_gb) if p]
+            self.hw_badge.setText(
+                f'<span style="color:{COLORS["ok"]}; font-weight:600;">●</span> '
+                f'<span style="color:{COLORS["text"]}">{html.escape(" · ".join(parts))}</span>'
+            )
+            details = [caps.get('soc_display'), f'Android {caps["android_version"]}' if caps.get('android_version') else '',
+                       f'CPU {caps["cpu_cores"]} cores ({caps["cpu_topology"] or "topology unavailable"})' if caps.get('cpu_cores') else '',
+                       f'{caps["ram_avail_gb"]:.1f} GB available' if caps.get('ram_avail_gb') else '',
+                       f'Vulkan {caps["vulkan_api"]}' if caps.get('vulkan_api') else '',
+                       f'Vulkan driver {caps["driver_version"]}' if caps.get('driver_version') else '']
+            if caps.get('bc_native') is not None:
+                details.append('Native BC textures supported' if caps['bc_native'] else 'Native BC textures unavailable')
+            self.hw_badge.setToolTip('\n'.join(p for p in details if p))
+        else:
+            self.hw_badge.setText(f'<span style="color:{COLORS["text_muted"]}">No ADB device detected (using safe defaults)</span>')
+            self.hw_badge.setToolTip('')
+
+    def refresh_recommendation(self):
+        self._recommendation_request += 1
+        request = self._recommendation_request
+        self._rec = None
+        self.apply_rec_btn.setEnabled(False)
+        args = ['recommend', '--preset', self._preset, '--json']
+        if self.info and self.info.get('title_id'):
+            args += ['--title', self.info['title_id']]
+            if self.info.get('pack') and not self.info.get('derived'):
+                args += ['--version', self.info['pack']]
+        serial = self.device.currentData() or ''
+        if serial:
+            args += ['--device', serial]
+        if self.mt_replay.isChecked():
+            args.append('--mt-replay')
+        if self.driver.text().strip():
+            args += ['--vulkan-driver', self.driver.text().strip()]
+        if self.debug.isChecked():
+            args.append('--debug')
+        call_json(self, args, lambda rec, code: self._on_recommendation(rec, code)
+                  if request == self._recommendation_request else None)
+
+    def _on_recommendation(self, rec, code):
+        if code or not isinstance(rec, dict) or rec.get('error'):
+            self._show_hardware({})
+            self.rec_summary.setText('Recommendations are unavailable. Try Detect Device again.')
+            return
+        self._rec = rec
+        self._show_hardware(rec.get('device'))
+        self.apply_rec_btn.setEnabled(self._preset != 'custom')
+        s = rec.get('settings') or {}
+        preset_labels = {'recommended': 'Recommended', 'performance': 'Performance', 'battery': 'Battery Saver', 'custom': 'Custom'}
+        preset_lbl = preset_labels.get(rec.get('preset', 'recommended'), 'Recommended')
+        mode_lbl = {'auto': 'Profile render mode', 'docked': 'Docked', 'handheld': 'Handheld'}[s['mode']]
+        pin_lbl = f'{s["fps_pin"]} FPS target' if s.get('fps_pin') else 'Profile frame pacing'
+        sr_lbl = {'auto': 'Profile upscaling', 'on': 'SGSR on', 'off': 'SGSR off'}[s['super_res']]
+        summary = '' if self._preset == 'custom' else f' · {mode_lbl} · {pin_lbl} · {sr_lbl}'
+        lines = [
+            f'<b style="color:{COLORS["text"]}">{html.escape(preset_lbl)}</b>'
+            f'<span style="color:{COLORS["text_secondary"]}">{html.escape(summary)}</span>'
+        ]
+        for ex in (rec.get('explanations') or [])[:3]:
+            if isinstance(ex, dict):
+                lines.append(
+                    f'<span style="color:{COLORS["text_secondary"]}; font-size:12px;">• '
+                    f'<b style="color:{COLORS["text"]}">{html.escape(str(ex.get("setting", "")))} ({html.escape(str(ex.get("value", "")))}):</b> '
+                    f'{html.escape(str(ex.get("reason", "")))}</span>'
+                )
+            else:
+                lines.append(f'<span style="color:{COLORS["text_secondary"]}; font-size:12px;">• {html.escape(str(ex))}</span>')
+        for w in (rec.get('warnings') or []):
+            lines.append(f'<span style="color:{COLORS["warn"]}; font-size:12px;">{html.escape(str(w))}</span>')
+        self.rec_summary.setText('<br>'.join(lines))
+
+    def apply_recommended(self):
+        if not self._rec or self._preset == 'custom':
+            return
+        s = self._rec.get('settings') or {}
+        self._applying_rec = True
+        try:
+            idx = self.render_mode.findData(s.get('mode', 'auto'))
+            if idx >= 0:
+                self.render_mode.setCurrentIndex(idx)
+            idx = self.fps_pin.findData(int(s.get('fps_pin', 0)))
+            if idx >= 0:
+                self.fps_pin.setCurrentIndex(idx)
+            idx = self.super_res.findData(s.get('super_res', 'auto'))
+            if idx >= 0:
+                self.super_res.setCurrentIndex(idx)
+            self.fps60.setChecked(bool(s.get('fps60', False)))
+            self.mt_replay.setChecked(bool(s.get('mt_replay', False)))
+            self.touch.setChecked(bool(s.get('touch', False)))
+            self.driver.setText('system' if s.get('vulkan_driver') == 'system' else '')
+        finally:
+            self._applying_rec = False
+        preset_labels = {'recommended': 'Recommended', 'performance': 'Performance', 'battery': 'Battery Saver', 'custom': 'Custom'}
+        pl = preset_labels.get(self._rec.get('preset', 'recommended'), 'Recommended')
+        self.step.setText(f'Applied {pl} preset for {self._rec.get("device_summary", "device")}.')
+
+    # ---- game folder & pickers ----
+    def pick_folder(self):
+        d = QFileDialog.getExistingDirectory(self, 'Game folder', self.folder.text() or str(Path.home()))
+        if d:
+            self.folder.setText(d)
+            self.inspect()
+
+    def pick_dump(self):
+        p = QFileDialog.getOpenFileName(
+            self,
+            'Game dump (merged NSP / XCI carries base game, update and DLC)',
+            self.folder.text() or str(Path.home()),
+            'Game dumps (*.nsp *.xci *.nsz *.xcz)',
+        )[0]
+        if p:
+            self.folder.setText(p)
+            self.inspect()
+
+    def pick_driver(self):
+        p = QFileDialog.getOpenFileName(self, 'Vulkan driver', self.driver.text() or str(Path.home()), 'Vulkan driver (*.so)')[0]
+        if p:
+            self.driver.setText(p)
+            self._on_override_check()
+
+    def pick_shared_font(self):
+        p = QFileDialog.getOpenFileName(self, 'System font', self.shared_font.text() or str(Path.home()), 'TrueType font (*.ttf)')[0]
+        if p:
+            self.shared_font.setText(p)
+
+    def pick_out(self):
+        d = QFileDialog.getExistingDirectory(self, 'Output folder', self.out.text() or self.folder.text() or str(Path.home()))
+        if d:
+            self.out.setText(d)
+
+    def inspect(self):
+        d = self.folder.text().strip()
+        self.info = None
+        self.port_btn.setEnabled(False)
+        self._rec = None
+        self._recommendation_request += 1
+        self.apply_rec_btn.setEnabled(False)
+        self.rec_summary.setText('Select a game to see title-specific settings.')
+        if not d:
+            return
+        if not Path(d).is_dir() and not Path(d).is_file():
+            self.card.setText(f'<span style="color:{COLORS["error"]}">Not a folder or dump file: {html.escape(d)}</span>')
+            return
+        self.card.setText(f'<span style="color:{COLORS["accent_soft"]}">Inspecting game folder…</span>')
+        def failed(message, code):
+            self.on_inspect({'error': 'Could not inspect the game folder:\n' + message}, code)
+        call_json(self, ['inspect', d, '--json'],
+                  lambda info, code: self.on_inspect(info, code) if self.folder.text().strip() == d else None,
+                  failed=lambda message, code: failed(message, code) if self.folder.text().strip() == d else None)
+
+    def on_inspect(self, info, code):
+        err = info
+        self.info = info = None if info and info.get('error') else info
+        if not info:
+            message = (err or {}).get('error') or 'No game found in this folder (an NSP, XCI, NSZ or XCZ with a title ID).'
+            self.card.setText(f'<span style="color:{COLORS["error"]}">' + html.escape(message).replace('\n', '<br>') + '</span>')
+            return
+        a = info.get('android') or {}
+        st = a.get('status', 'ios only' if info.get('profile') else 'not supported')
+        col = STATUS_COLOUR.get(st, COLORS['error'])
+        title = html.escape(info['name']) if info.get('name') else html.escape(info['title_id'])
+        tid = html.escape(info['title_id'])
+        rows = [
+            f'<span style="font-size:15px; font-weight:700; color:{COLORS["text"]}">{title}</span>'
+            f' &nbsp; <span style="font-family:Consolas,Menlo,monospace; font-size:12px; color:{COLORS["text_secondary"]}">{tid}</span>'
+            f' &nbsp; <span style="background:{col}; color:#0A0A0F; font-weight:700; font-size:11px; padding:2px 8px; border-radius:4px;">&nbsp;{html.escape(st.upper())}&nbsp;</span>'
+        ]
+        files = ['base game'] + [f'update {u["version"]}' for u in info['updates']] + ([f'{len(info["dlc"])} DLC'] if info['dlc'] else [])
+        pack_txt = f' · packs <b>{html.escape(info["pack"])}</b>' if info.get('pack') else ''
+        rows.append(f'<span style="color:{COLORS["text_secondary"]}">Detected:</span> ' + html.escape(', '.join(files)) + pack_txt)
+        if info.get('compressed'):
+            rows.append(f'<span style="color:{COLORS["text_muted"]}">Compressed NSZ / XCZ ({len(info["compressed"])}): decompressed automatically into a temporary folder and cleaned up after extraction.</span>')
+        if a.get('tested'):
+            rows.append(f'<span style="color:{COLORS["text_secondary"]}">Upstream test:</span> {html.escape(a["tested"])}')
+        if info.get('reason'):
+            rc = COLORS['warn'] if info['supported'] else COLORS['error']
+            rows.append(f'<span style="color:{rc}">{html.escape(info["reason"])}</span>')
+        self.card.setText('<br>'.join(rows))
+        self.app_name.setPlaceholderText(info.get('name') or 'Automatic (game title)')
+        self.package.setPlaceholderText(a.get('package') or 'Profile default')
+        self.update_port_button()
+        self.refresh_recommendation()
+
+    def update_port_button(self):
+        i = self.info or {}
+        self.port_btn.setEnabled(bool(i.get('supported') or (i.get('experimental') and self.experimental.isChecked())) and not self.porter.running())
+
+    def refresh_devices(self):
+        cur = self.device.currentData() or config.load().get('device')
+        def got(rows, code):
+            self.device.blockSignals(True)
+            self.device.clear()
+            ready = [row for row in (rows or []) if row['state'] == 'device']
+            for idx, row in enumerate(ready, 1):
+                model = next((label[6:].replace('_', ' ') for label in row['info'].split()
+                              if label.startswith('model:')), 'Android device')
+                label = f'{model} · Device {idx}' if len(ready) > 1 else model
+                self.device.addItem(label, row['serial'])
+            if not self.device.count():
+                self.device.addItem('No ADB device connected', '')
+            i = self.device.findData(cur)
+            if i >= 0:
+                self.device.setCurrentIndex(i)
+            self.device.blockSignals(False)
+            self.detect_device()
+        call_json(self, ['devices', '--json'], got)
+
+    # ---- port execution ----
+    def start(self):
+        cfg = config.load()
+        if not cfg.get('keys'):
+            QMessageBox.warning(self, 'prod.keys required', 'Set the path to your dumped prod.keys in Setup & Tools first.')
+            if self.win:
+                self.win.tabs.setCurrentIndex(1)
+            return
+        args = ['port', self.folder.text().strip(), '--progress', 'json']
+        if self.app_name.text().strip():
+            args += ['--app-name', self.app_name.text().strip()]
+        if self.language.currentData():
+            args += ['--language', self.language.currentData()]
+        if self.out.text().strip():
+            args += ['--out', self.out.text().strip()]
+        if self.install.isChecked():
+            args.append('--install')
+            if self.replace_signer.isChecked():
+                args.append('--replace-signer')
+            args += self.romfs_args()
+        if self.device.currentData():
+            args += ['--device', self.device.currentData()]
+        if self.package.text().strip():
+            args += ['--package', self.package.text().strip()]
+        if self.vercode.value():
+            args += ['--vercode-offset', str(self.vercode.value())]
+        if self.headroom.value() >= 0:
+            args += ['--alias-headroom', str(self.headroom.value())]
+        if self._preset:
+            args += ['--preset', self._preset]
+        if self._preset == 'custom':
+            args += ['--mode', self.render_mode.currentData(), '--fps-pin', str(self.fps_pin.currentData()),
+                     '--super-res', self.super_res.currentData()]
+            if self.fps60.isChecked():
+                args.append('--fps60')
+            if self.touch.isChecked():
+                args.append('--touch')
+            if self.mt_replay.isChecked():
+                args.append('--mt-replay')
+            if self.driver.text().strip():
+                args += ['--vulkan-driver', self.driver.text().strip()]
+        if self.no_menu_button.isChecked():
+            args.append('--no-menu-button')
+        if self.shared_font.text().strip():
+            args += ['--shared-font', self.shared_font.text().strip()]
+        if self.debug.isChecked():
+            args.append('--debug')
+        if self.experimental.isChecked() and not self.info.get('supported'):
+            args.append('--experimental')
+        self.run(args)
+
+    def install_now(self):
+        if not self.result:
+            return
+        args = ['install', self.result['data'], '--apk', self.result['apk'], '--progress', 'json']
+        if self.device.currentData():
+            args += ['--device', self.device.currentData()]
+        if self.replace_signer.isChecked():
+            args.append('--replace-signer')
+        self.run(args + self.romfs_args())
+
+    def romfs_args(self):
+        if self.romfs_sd.isChecked():
+            return ['--romfs-at', 'sd']
+        return (['--romfs-at', self.romfs_at.text().strip()] if self.romfs_at.text().strip() else []) + (['--romfs-push'] if self.romfs_push.isChecked() else [])
+
+    def run(self, args):
+        self.stages.clear()
+        self.items = {}
+        self.log.clear()
+        self.prog.setValue(0)
+        self.step.setText('Starting pipeline…')
+        self.result = None
+        self.t0 = time.time()
+        self.cancelled = False
+        for b in (self.port_btn, self.open_btn, self.inst_btn):
+            b.setEnabled(False)
+        self.cancel_btn.setEnabled(True)
+        self.append('$ porter ' + ' '.join(f'"{a}"' if ' ' in a else a for a in args))
+        self.porter.start(args)
+
+    def cancel(self):
+        self.cancelled = True
+        self.porter.cancel()
+        self.append('[RED] Cancelled by user')
+
+    def append(self, msg):
+        red = msg.startswith('[RED] ')
+        text = msg.removeprefix('[RED] ')
+        col = COLORS['error'] if red else COLORS['accent_soft'] if text.startswith('$ ') else '#D4D4E4'
+        esc = html.escape(text).replace('\n', '<br>')
+        self.log.appendHtml(f'<span style="color:{col}">{esc}</span>')
+
+    def item(self, k, name):
+        it = self.items.get(k)
+        if not it:
+            it = QTreeWidgetItem(['•', name, '', ''])
+            self.stages.addTopLevelItem(it)
+            self.items[k] = it
+        return it
+
+    def on_event(self, ev):
+        e = ev.get('ev')
+        if e == 'stage':
+            self.cur = ev
+            it = self.item(ev['k'], ev['name'])
+            it.setText(0, '▶')
+            it.setForeground(0, QColor(COLORS['accent_soft']))
+            it.setData(0, Qt.UserRole, time.time())
+            self.step.setText(f'[{ev["k"]}/{ev["n"]}] {ev["name"]}' + (f' · {ev["step"]}' if ev.get('step') else ''))
+            self.prog.setRange(0, 0)
+        elif e == 'step':
+            self.step.setText(f'{ev["name"]} · {ev["step"]}')
+            self.prog.setRange(0, 0)
+        elif e == 'progress':
+            done, total = ev.get('done'), ev.get('total')
+            count = '' if done is None else (
+                f'{size(done)} / {size(total)}' if ev.get('unit') == 'B' and total
+                else f'{done:,}' + (f' / {total:,}' if total else '') + (f' {ev["unit"]}' if ev.get('unit') else '')
+            )
+            self.step.setText(
+                f'{ev["name"]}'
+                + (f' · {ev["step"]}' if ev.get('step') else '')
+                + (f' · {count}' if count else '')
+                + (f' · {ev["note"]}' if ev.get('note') else '')
+                + (f' · ETA {hms(ev["eta"])}' if ev.get('eta') else '')
+            )
+            if ev.get('frac') is not None:
+                self.prog.setRange(0, 1000)
+                self.prog.setValue(int(ev['frac'] * 1000))
+            else:
+                self.prog.setRange(0, 0)
+        elif e == 'stage_end':
+            it = self.item(ev['k'], ev['name'])
+            ok = ev.get('ok', True)
+            it.setText(0, '✓' if ok else '✗')
+            it.setForeground(0, QColor(COLORS['ok'] if ok else COLORS['error']))
+            it.setText(2, ev.get('summary', ''))
+            it.setText(3, hms(ev.get('elapsed')))
+            self.prog.setRange(0, 1000)
+            self.prog.setValue(1000 if ok else 0)
+        elif e == 'say':
+            self.append(ev.get('msg', ''))
+        elif e == 'result':
+            self.result = ev
+
+    def on_tick(self):
+        if not self.porter.running():
+            return
+        for it in self.items.values():
+            t = it.data(0, Qt.UserRole)
+            if it.text(0) == '▶' and t:
+                it.setText(3, hms(time.time() - t))
+
+    def on_finished(self, code):
+        self.cancel_btn.setEnabled(False)
+        self.update_port_button()
+        took = hms(time.time() - self.t0)
+        if code == 0:
+            self.step.setText(f'Completed successfully in {took}.')
+            self.prog.setRange(0, 1000)
+            self.prog.setValue(1000)
+            if self.result:
+                self.open_btn.setEnabled(True)
+                self.inst_btn.setEnabled(True)
+        else:
+            self.step.setText('Cancelled.' if self.cancelled or code == 130 else f'Failed after {took} — inspect the log below for details.')
+            self.prog.setRange(0, 1000)
+            self.prog.setValue(0)
+
+    def open_out(self):
+        if self.result:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(self.result['apk']).parent)))
+
+
+# ---------------- Setup & Tools ----------------
+class SetupTab(QWidget):
+    FIELDS = [
+        ('keys', 'prod.keys', 'file'),
+        ('firmware', 'Console firmware (.nca folder)', 'dir'),
+        ('ndk', 'Android NDK r27c', 'dir'),
+        ('dotnet', '.NET SDK (dotnet)', 'file'),
+        ('adb', 'Platform-tools (adb)', 'file'),
+        ('out', 'Default output folder', 'dir'),
+        ('device', 'Default ADB serial', 'text'),
+        ('update_repo', 'Update repository (owner/repo)', 'text'),
+        ('update_channel', 'Update channel', 'text'),
+    ]
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        body = QWidget()
+        v = QVBoxLayout(body)
+        v.setContentsMargins(24, 20, 24, 20)
+        v.setSpacing(14)
+
+        v.addWidget(make_page_header(
+            'Setup & Tools',
+            'Verify required toolchains, download missing components, and configure your local keys and paths.',
+        ))
+
+        banner = QFrame()
+        banner.setObjectName('InfoBanner')
+        bl = QVBoxLayout(banner)
+        bl.setContentsMargins(14, 12, 14, 12)
+        note = QLabel(
+            f'<b style="color:{COLORS["text"]}">First-run quick start:</b> '
+            f'<span style="color:{COLORS["text_secondary"]}">NXUnbound requires <b>Android NDK r27c</b>, <b>.NET SDK 10</b>, and optionally <b>platform-tools (adb)</b>. '
+            'Click <b>Download Missing Tools</b> to fetch them (~1 GB) from Google and Microsoft, then set your <b>prod.keys</b> dumped from your own Switch. '
+            'Keys and game files never leave your computer except to your own device.</span>'
+        )
+        note.setWordWrap(True)
+        note.setTextFormat(Qt.RichText)
+        bl.addWidget(note)
+        v.addWidget(banner)
+
+        req_card, req_lay = make_card(pad=16, spacing=12)
+        req_lay.addWidget(section_label('Toolchain Health'))
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(['Status', 'Requirement', 'Details'])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionMode(QTableWidget.NoSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.setMinimumHeight(185)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.Stretch)
+        req_lay.addWidget(self.table)
+
+        dl = QHBoxLayout()
+        dl.setSpacing(10)
+        self.dl_btn = QPushButton('Download Missing Tools')
+        self.dl_btn.setProperty('variant', 'primary')
+        self.dl_btn.clicked.connect(self.download)
+        recheck_btn = QPushButton('Recheck')
+        recheck_btn.clicked.connect(self.check)
+        self.dl_step = QLabel('')
+        self.dl_step.setObjectName('MutedHint')
+        self.dl_prog = QProgressBar()
+        self.dl_prog.setRange(0, 1000)
+        self.dl_prog.setVisible(False)
+        dl.addWidget(self.dl_btn)
+        dl.addWidget(recheck_btn)
+        dl.addWidget(self.dl_step, 1)
+        dl.addWidget(self.dl_prog, 1)
+        req_lay.addLayout(dl)
+        self.fetch = Porter(self)
+        self.fetch.event.connect(self.on_fetch)
+        self.fetch.finished.connect(self.fetched)
+        v.addWidget(req_card)
+
+        set_card, set_lay = make_card(pad=16, spacing=12)
+        set_lay.addWidget(section_label('Paths & Defaults'))
+        form = QFormLayout()
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(10)
+        self.edits = {}
+        placeholders = {
+            'keys': 'Path to your Switch prod.keys',
+            'firmware': 'Optional: NAND SYSTEM Contents/registered (.nca files)',
+            'ndk': 'Detected automatically',
+            'dotnet': 'Detected automatically',
+            'adb': 'Detected automatically',
+            'out': 'Default: inside the selected game folder',
+            'device': 'Default: only connected ADB device',
+            'update_repo': 'Optional: e.g. your-org/NXUnbound (GitHub Releases)',
+            'update_channel': 'stable or prerelease',
+        }
+        for key, label, kind in self.FIELDS:
+            e = QLineEdit()
+            self.edits[key] = e
+            e.setPlaceholderText(placeholders.get(key, ''))
+            form.addRow(label, e if kind == 'text' else path_row(e, lambda _=False, k=key, kd=kind: self.pick(k, kd)))
+        set_lay.addLayout(form)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+        save = QPushButton('Save & Verify')
+        save.setProperty('variant', 'primary')
+        save.clicked.connect(self.save)
+        row.addWidget(save)
+        set_lay.addLayout(row)
+        v.addWidget(set_card)
+        v.addStretch(1)
+
+        scroll.setWidget(body)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.addWidget(scroll)
+        self.load()
+
+    def download(self):
+        self.dl_btn.setEnabled(False)
+        self.dl_step.setText('Fetching tool download manifests…')
+        call_json(self, ['tools', '--json'], self.confirm_download)
+
+    def confirm_download(self, items, code):
+        self.dl_btn.setEnabled(True)
+        self.dl_step.setText('')
+        if items is None:
+            QMessageBox.warning(self, 'Download tools', 'Could not read download lists from Google and Microsoft. Check your internet connection and try again.')
+            return
+        if not items:
+            QMessageBox.information(self, 'Download tools', 'All required tools are already installed.')
+            return
+        rows = ''.join(f'<li><b>{it["name"]}</b> {it["version"]}, {size(it["size"])}, from {it["url"].split("/")[2]} (<a href="{it["license"]}">license</a>)</li>' for it in items)
+        box = QMessageBox(
+            QMessageBox.Question,
+            'Download Missing Tools',
+            f'<p>Download and unpack into your toolchains folder:</p><ul>{rows}</ul>'
+            '<p>These tools are provided by Google and Microsoft under their own licenses.</p>',
+            QMessageBox.Yes | QMessageBox.No,
+            self,
+        )
+        box.setTextFormat(Qt.RichText)
+        if box.exec() != QMessageBox.Yes:
+            return
+        self.dl_btn.setEnabled(False)
+        self.dl_prog.setVisible(True)
+        self.dl_prog.setRange(0, 0)
+        self.dl_errors = []
+        self.fetch.start(['tools', '--download', '--progress', 'json'])
+
+    def on_fetch(self, ev):
+        e = ev.get('ev')
+        if e == 'stage':
+            self.dl_step.setText(f'[{ev["k"]}/{ev["n"]}] {ev["name"]}')
+            self.dl_prog.setRange(0, 0)
+        elif e == 'progress':
+            done, total = ev.get('done'), ev.get('total')
+            self.dl_step.setText(
+                f'{ev["name"]} · {ev.get("step") or ""}'
+                + (f' · {size(done)} / {size(total)}' if ev.get('unit') == 'B' and total and done is not None else '')
+            )
+            if ev.get('frac') is not None:
+                self.dl_prog.setRange(0, 1000)
+                self.dl_prog.setValue(int(ev['frac'] * 1000))
+            else:
+                self.dl_prog.setRange(0, 0)
+        elif e == 'say' and ev.get('msg', '').startswith('[RED] '):
+            self.dl_errors.append(ev['msg'].removeprefix('[RED] '))
+
+    def fetched(self, code):
+        self.dl_btn.setEnabled(True)
+        self.dl_prog.setVisible(False)
+        self.dl_step.setText('Toolchains ready.' if code == 0 else 'Download failed.')
+        if code:
+            QMessageBox.warning(self, 'Download failed', '\n'.join(self.dl_errors) or 'The tool download failed.')
+        self.load()
+
+    def pick(self, key, kind):
+        e = self.edits[key]
+        p = QFileDialog.getExistingDirectory(self, key, e.text()) if kind == 'dir' else QFileDialog.getOpenFileName(self, key, e.text())[0]
+        if p:
+            e.setText(p)
+
+    def load(self):
+        for k, v in config.load().items():
+            if k in self.edits:
+                self.edits[k].setText(v)
+        self.check()
+
+    def save(self):
+        c = config.load()
+        for k, e in self.edits.items():
+            c[k] = e.text().strip()
+        config.save(c)
+        self.check()
+
+    def check(self):
+        def got(rows, code):
+            self.table.setRowCount(0)
+            for r in rows or []:
+                i = self.table.rowCount()
+                self.table.insertRow(i)
+                label = '✓ Ready' if r['ok'] else ('✗ Missing' if r['required'] else '• Optional')
+                mark = QTableWidgetItem(label)
+                mark.setForeground(QColor(COLORS['ok'] if r['ok'] else COLORS['error'] if r['required'] else COLORS['warn']))
+                self.table.setItem(i, 0, mark)
+                self.table.setItem(i, 1, QTableWidgetItem(r['name']))
+                detail = r['detail'] + (f'  →  {r["fix"]}' if r['fix'] and not r['ok'] else '')
+                self.table.setItem(i, 2, QTableWidgetItem(detail))
+            self.table.resizeRowsToContents()
+            ready = bool(rows) and all(r['ok'] or not r['required'] for r in rows)
+            if self.win:
+                self.win.set_ready(ready)
+        call_json(self, ['doctor', '--json'], got)
+
+
+# ---------------- Game Library ----------------
+class GamesTab(QWidget):
+    def __init__(self):
+        super().__init__()
+        self._all_rows = []
+        self._filtered_rows = []
+        self._filter_status = 'all'
+
+        v = QVBoxLayout(self)
+        v.setContentsMargins(24, 20, 24, 20)
+        v.setSpacing(14)
+        v.addWidget(make_page_header(
+            'Game Library',
+            'Compare upstream compatibility and NXUnbound results. Click a game for tested hardware, settings and known issues.',
+        ))
+
+        card, lay = make_card(pad=16, spacing=12)
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText('Search games by title, Title ID, Mali GPU, or upstream hardware…')
+        self.search.textChanged.connect(self._apply_filter)
+        bar.addWidget(self.search, 1)
+
+        self._pills = {}
+        for key, label in (
+            ('all', 'All'),
+            ('mali_verified', 'Mali Verified'),
+            ('playable', 'Upstream Playable'),
+        ):
+            b = QPushButton(label)
+            b.setProperty('variant', 'pill')
+            b.setCheckable(True)
+            b.setChecked(key == 'all')
+            b.clicked.connect(lambda _=False, k=key: self._set_status(k))
+            self._pills[key] = b
+            bar.addWidget(b)
+
+        self.count_lbl = QLabel('Loading…')
+        self.count_lbl.setObjectName('MutedHint')
+        bar.addWidget(self.count_lbl)
+        self.detail_btn = QPushButton('View Details…')
+        self.detail_btn.setProperty('variant', 'primary')
+        self.detail_btn.setEnabled(False)
+        self.detail_btn.clicked.connect(self.open_selected_detail)
+        bar.addWidget(self.detail_btn)
+        lay.addLayout(bar)
+
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(['Game', 'Upstream', 'NXUnbound', 'Mali', 'Adreno'])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.setSortingEnabled(True)
+        self.table.itemSelectionChanged.connect(lambda: self.detail_btn.setEnabled(self.table.currentRow() >= 0))
+        self.table.cellClicked.connect(lambda row, column: self.open_row_detail(row) if column == 0 else None)
+        self.table.itemActivated.connect(lambda item: self.open_row_detail(item.row()))
+        hh = self.table.horizontalHeader()
+        hh.setSortIndicator(-1, Qt.AscendingOrder)
+        hh.setSectionResizeMode(0, QHeaderView.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        lay.addWidget(self.table, 1)
+        v.addWidget(card, 1)
+
+        self.reload()
+
+    def reload(self):
+        call_json(self, ['compat', 'list', '--json'], self.got)
+
+    def _set_status(self, key):
+        self._filter_status = key
+        for k, b in self._pills.items():
+            b.setChecked(k == key)
+        self._apply_filter()
+
+    def got(self, rows, code):
+        if code or not isinstance(rows, dict):
+            self.count_lbl.setText('Library unavailable')
+            return
+        self._all_rows = rows.get('games', [])
+        self._apply_filter()
+
+    def _matches_filter(self, r):
+        st = (r.get('upstream_status') or r.get('status') or '').lower()
+        mali = (r.get('mali_status') or 'untested').lower()
+        if self._filter_status == 'all':
+            return True
+        if self._filter_status == 'mali_verified':
+            return mali.startswith('verified_')
+        return st == self._filter_status
+
+    def _apply_filter(self):
+        q = self.search.text().strip().lower()
+        rows = [
+            r for r in self._all_rows
+            if self._matches_filter(r)
+            and (
+                not q
+                or q in r.get('name', '').lower()
+                or q in r.get('id', '').lower()
+                or q in (r.get('upstream_tested') or r.get('tested') or '').lower()
+                or q in (r.get('tested_gpu') or '').lower()
+                or q in (r.get('tested_device') or '').lower()
+            )
+        ]
+        self._filtered_rows = rows
+        self.count_lbl.setText(f'{len(rows)} of {len(self._all_rows)}')
+        self.table.setSortingEnabled(False)
+        self.table.setRowCount(len(rows))
+        for i, r in enumerate(rows):
+            up_st = r.get('upstream_status') or r.get('status') or 'unknown'
+            mali_st = r.get('mali_status') or 'untested'
+            name_it = QTableWidgetItem(r.get('name', ''))
+            name_it.setData(Qt.UserRole, r.get('id', ''))
+            name_it.setToolTip(f'{r.get("id", "")}\nClick for game details')
+
+            up_it = QTableWidgetItem(up_st.upper())
+            up_it.setForeground(QColor(STATUS_COLOUR.get(up_st, COLORS['text_secondary'])))
+
+            nx, mali, adreno = (QTableWidgetItem(r.get(k, 'untested').replace('_', ' ').capitalize())
+                                for k in ('nxunbound_status', 'mali_status', 'adreno_status'))
+            for it in (nx, mali, adreno):
+                colour = 'ok' if it.text() == 'Verified playable' else 'muted' if it.text() == 'Untested' else 'warn'
+                it.setForeground(QColor(COLORS['text_muted' if colour == 'muted' else colour]))
+            adreno_up = r.get('upstream_adreno_status', 'unrecorded')
+            if adreno.text() == 'Untested' and adreno_up != 'unrecorded':
+                adreno.setText('Upstream · ' + adreno_up)
+                adreno.setForeground(QColor(COLORS['accent_soft']))
+            for j, it in enumerate((name_it, up_it, nx, mali, adreno)):
+                self.table.setItem(i, j, it)
+        self.table.setSortingEnabled(True)
+        self.detail_btn.setEnabled(False)
+
+    def open_selected_detail(self):
+        row = self.table.currentRow()
+        if row >= 0:
+            self.open_row_detail(row)
+
+    def open_row_detail(self, row):
+        it = self.table.item(row, 0)
+        if not it:
+            return
+        tid = it.data(Qt.UserRole)
+        initial = next((r for r in self._all_rows if r.get('id') == tid), None)
+        if tid:
+            GameDetailDialog(tid, self, initial_data=initial).exec()
+
+
+# ---------------- Save Manager ----------------
+class SavesTab(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.busy = None
+
+        v = QVBoxLayout(self)
+        v.setContentsMargins(24, 20, 24, 20)
+        v.setSpacing(14)
+        v.addWidget(make_page_header(
+            'Save Manager',
+            'Export and import console-compatible save folders between your Android device and this PC.',
+        ))
+
+        info = QFrame()
+        info.setObjectName('InfoBanner')
+        il = QVBoxLayout(info)
+        il.setContentsMargins(14, 10, 14, 10)
+        lab = QLabel(
+            f'<span style="color:{COLORS["text_secondary"]}">Saves are stored in '
+            f'<span style="font-family:Consolas,Menlo,monospace; color:{COLORS["accent_soft"]};">Android/data/&lt;package&gt;/files/saves</span> '
+            'using the standard Switch save layout. Importing automatically creates a backup snapshot '
+            f'(<span style="font-family:Consolas,Menlo,monospace; color:{COLORS["accent_soft"]};">*-before-import</span>) '
+            'on your device before replacing the active save.</span>'
+        )
+        lab.setWordWrap(True)
+        lab.setTextFormat(Qt.RichText)
+        il.addWidget(lab)
+        v.addWidget(info)
+
+        card, lay = make_card(pad=16, spacing=12)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.app = QComboBox()
+        self.app.currentIndexChanged.connect(self.refresh)
+        r = QPushButton('Refresh')
+        r.clicked.connect(self.load_apps)
+        row.addWidget(QLabel('Installed Port'))
+        row.addWidget(self.app, 1)
+        row.addWidget(r)
+        lay.addLayout(row)
+
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(['Save Snapshot', 'Created', 'Files', 'Size'])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setAlternatingRowColors(True)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        lay.addWidget(self.table, 1)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.b_export = QPushButton('Export Active Save…')
+        self.b_export.setProperty('variant', 'primary')
+        self.b_export.clicked.connect(self.export_new)
+        self.b_copy = QPushButton('Copy Selected Snapshot…')
+        self.b_copy.clicked.connect(self.export_chosen)
+        self.b_import = QPushButton('Import Folder…')
+        self.b_import.clicked.connect(lambda: self.import_(False))
+        self.b_zip = QPushButton('Import .zip…')
+        self.b_zip.clicked.connect(lambda: self.import_(True))
+        for w in (self.b_export, self.b_copy, self.b_import, self.b_zip):
+            actions.addWidget(w)
+        actions.addStretch(1)
+        lay.addLayout(actions)
+
+        self.status = QLabel('')
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.RichText)
+        lay.addWidget(self.status)
+        v.addWidget(card, 1)
+
+        self.load_apps()
+
+    def _set_status(self, msg, kind='muted'):
+        if not msg:
+            self.status.setText('')
+            return
+        if msg.startswith('[RED] '):
+            msg = msg.removeprefix('[RED] ')
+            kind = 'error'
+        col = {'error': COLORS['error'], 'ok': COLORS['ok'], 'accent': COLORS['accent_soft']}.get(kind, COLORS['text_secondary'])
+        self.status.setText(f'<span style="color:{col}">{html.escape(msg)}</span>')
+
+    def pkg(self):
+        return self.app.currentData() or ''
+
+    def set_busy(self, msg, show=True):
+        if msg and show:
+            self._set_status(msg, 'accent')
+        elif not msg and self.busy:
+            self._set_status('')
+        self.busy = msg
+        for w in (self.b_export, self.b_copy, self.b_import, self.b_zip, self.app):
+            w.setEnabled(not msg and (w is self.app or bool(self.pkg())))
+
+    def load_apps(self):
+        def got(rows, code):
+            cur = self.pkg()
+            self.app.blockSignals(True)
+            self.app.clear()
+            for pk in rows if isinstance(rows, list) else []:
+                self.app.addItem(pk, pk)
+            if not self.app.count():
+                self.app.addItem('No ported games found on connected device', '')
+            i = self.app.findData(cur)
+            self.app.setCurrentIndex(max(i, 0))
+            self.app.blockSignals(False)
+            self.set_busy(None)
+            self.refresh()
+            if not isinstance(rows, list):
+                self._set_status((rows or {}).get('error', 'Could not query installed ports over ADB.'), 'error')
+        self.set_busy('Scanning connected Android device…')
+        call_json(self, ['saves', 'apps', '--json'], got)
+
+    def refresh(self, show=True):
+        self.table.setRowCount(0)
+        if not self.pkg():
+            return
+        def got(rows, code):
+            self.set_busy(None)
+            if not isinstance(rows, list):
+                self._set_status((rows or {}).get('error', 'Could not list device save folders.'), 'error')
+                return
+            self.table.setRowCount(len(rows))
+            for i, r in enumerate(rows):
+                cells = (
+                    r['name'] + ('  (+ device save)' if r['device'] else ''),
+                    time.strftime('%Y-%m-%d %H:%M', time.localtime(r['time'])),
+                    str(r['files']),
+                    size(r['bytes']),
+                )
+                for j, c in enumerate(cells):
+                    it = QTableWidgetItem(c)
+                    it.setData(Qt.UserRole, r['name'])
+                    self.table.setItem(i, j, it)
+            if not rows:
+                self._set_status('No save snapshots on the device yet. Click "Export Active Save…" or export from the in-game pause menu.')
+        self.set_busy('Reading save snapshots…', show)
+        call_json(self, ['saves', 'list', '--package', self.pkg(), '--json'], got)
+
+    def done(self, what):
+        def got(res, code):
+            self.set_busy(None)
+            if code or not isinstance(res, dict) or res.get('error'):
+                self._set_status(f'{what} failed: {(res or {}).get("error", "see porter saves for details")}', 'error')
+            elif 'folder' in res:
+                self._set_status(f'Exported to {res["folder"]}', 'ok')
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(res['folder']).parent)))
+            else:
+                extra = f'; previous save backed up as {res["backup"]}' if res.get('backup') else ''
+                self._set_status(f'Imported {res.get("name")}{extra}. Reopen the game on your device.', 'ok')
+            if not code:
+                self.refresh(show=False)
+        return got
+
+    def export_new(self):
+        d = QFileDialog.getExistingDirectory(self, 'Destination folder for exported save')
+        if not d:
+            return
+        self.set_busy(f'Exporting active save for {self.pkg()}…')
+        call_json(self, ['saves', 'export', d, '--package', self.pkg(), '--json'], self.done('Save export'))
+
+    def export_chosen(self):
+        it = self.table.item(self.table.currentRow(), 0) if self.table.currentRow() >= 0 else None
+        if not it:
+            self._set_status('Select a save snapshot from the table first.')
+            return
+        d = QFileDialog.getExistingDirectory(self, 'Destination folder for save snapshot')
+        if not d:
+            return
+        self.set_busy(f'Copying {it.data(Qt.UserRole)}…')
+        call_json(self, ['saves', 'export', d, '--name', it.data(Qt.UserRole), '--package', self.pkg(), '--json'], self.done('Snapshot copy'))
+
+    def import_(self, zipped):
+        src = (
+            QFileDialog.getOpenFileName(self, 'Select save archive (.zip)', '', 'Zip archives (*.zip)')[0]
+            if zipped else QFileDialog.getExistingDirectory(self, 'Select save folder (files at top level)')
+        )
+        if not src:
+            return
+        if QMessageBox.question(
+            self,
+            'Import Save',
+            f'Replace {self.pkg()}\'s save on the device with {Path(src).name}?\n\n'
+            'The game will be stopped and the current save will be backed up automatically (*-before-import) first.',
+        ) != QMessageBox.Yes:
+            return
+        self.set_busy(f'Importing {Path(src).name}…')
+        call_json(self, ['saves', 'import', src, '--package', self.pkg(), '--json'], self.done('Save import'))
+
+
+# ---------------- Main Window & Sidebar Shell ----------------
+class _NavTabsProxy:
+    """Thin tab-like navigation handle so callers can switch pages by index or widget."""
+    def __init__(self, stack, buttons):
+        self._stack = stack
+        self._buttons = buttons
+
+    def setCurrentIndex(self, idx):
+        self._stack.setCurrentIndex(idx)
+        for i, b in enumerate(self._buttons):
+            b.setChecked(i == idx)
+
+    def setCurrentWidget(self, w):
+        idx = self._stack.indexOf(w)
+        if idx >= 0:
+            self.setCurrentIndex(idx)
+
+    def currentIndex(self):
+        return self._stack.currentIndex()
+
+
+class Window(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(f'NXUnbound  ·  v{__version__}')
+        self.resize(1140, 820)
+        self.setMinimumSize(940, 680)
+        self.first = True
+
+        root = QWidget()
+        root.setObjectName('RootCanvas')
+        hl = QHBoxLayout(root)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(0)
+
+        # Left Navigation Sidebar
+        sidebar = QFrame()
+        sidebar.setObjectName('Sidebar')
+        sidebar.setFixedWidth(224)
+        sl = QVBoxLayout(sidebar)
+        sl.setContentsMargins(16, 20, 16, 16)
+        sl.setSpacing(10)
+
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(10)
+        logo_lbl = QLabel()
+        icon_path = Path(__file__).parent / 'icon.png'
+        if icon_path.is_file():
+            logo_lbl.setPixmap(QPixmap(str(icon_path)).scaled(36, 36, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        logo_lbl.setFixedSize(36, 36)
+        brand_text = QVBoxLayout()
+        brand_text.setSpacing(1)
+        bt = QLabel('NXUnbound')
+        bt.setObjectName('BrandTitle')
+        bs = QLabel('Beyond boundaries.')
+        bs.setObjectName('BrandTagline')
+        brand_text.addWidget(bt)
+        brand_text.addWidget(bs)
+        brand_row.addWidget(logo_lbl)
+        brand_row.addLayout(brand_text, 1)
+        sl.addLayout(brand_row)
+
+        ver_row = QHBoxLayout()
+        vb = QLabel(f'v{__version__} · Mali & Vulkan')
+        vb.setObjectName('VersionBadge')
+        ver_row.addWidget(vb)
+        ver_row.addStretch(1)
+        sl.addLayout(ver_row)
+        sl.addSpacing(8)
+
+        self.stack = QStackedWidget()
+        self.port = PortTab(self)
+        self.setup = SetupTab(self)
+        self.games = GamesTab()
+        self.saves = SavesTab()
+        pages = [
+            ('Port Game', self.port),
+            ('Setup && Tools', self.setup),
+            ('Game Library', self.games),
+            ('Save Manager', self.saves),
+        ]
+        self._nav_buttons = []
+        for idx, (label, widget) in enumerate(pages):
+            self.stack.addWidget(widget)
+            btn = QPushButton(label)
+            btn.setProperty('nav', True)
+            btn.setCheckable(True)
+            btn.setChecked(idx == 0)
+            btn.clicked.connect(lambda _=False, i=idx: self.tabs.setCurrentIndex(i))
+            self._nav_buttons.append(btn)
+            sl.addWidget(btn)
+
+        self.tabs = _NavTabsProxy(self.stack, self._nav_buttons)
+        sl.addStretch(1)
+
+        self.ready_pill = QLabel('Checking toolchain…')
+        self.ready_pill.setObjectName('ReadyPill')
+        self.ready_pill.setAlignment(Qt.AlignCenter)
+        sl.addWidget(self.ready_pill)
+
+        check_upd = QPushButton('Check for Updates…')
+        check_upd.setObjectName('SidebarUtilBtn')
+        check_upd.setToolTip('Check GitHub Releases for NXUnbound updates and inspect compatibility DB metadata.')
+        check_upd.clicked.connect(self.show_updates)
+        sl.addWidget(check_upd)
+
+        open_cfg = QPushButton('Open User Data Folder')
+        open_cfg.setObjectName('SidebarUtilBtn')
+        open_cfg.setToolTip('Open the folder holding config.json, signing-key.json, and downloaded toolchains.')
+        open_cfg.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(config.path().parent))))
+        sl.addWidget(open_cfg)
+
+        hl.addWidget(sidebar)
+        hl.addWidget(self.stack, 1)
+        self.setCentralWidget(root)
+
+    def show_updates(self):
+        dialog = UpdateDialog(self)
+        dialog.metadata_updated.connect(self.games.reload)
+        dialog.metadata_updated.connect(self.port.refresh_recommendation)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def set_ready(self, ok):
+        self.ready_pill.setText('✓ Toolchain Ready' if ok else '• Setup Required')
+        self.ready_pill.setProperty('state', 'ok' if ok else 'warn')
+        self.ready_pill.style().unpolish(self.ready_pill)
+        self.ready_pill.style().polish(self.ready_pill)
+        if self.first and not ok:
+            self.tabs.setCurrentWidget(self.setup)
+        self.first = False
+
+
+def main(argv):
+    app = QApplication(argv)
+    app.setApplicationName('NXUnbound')
+    apply_theme(app)
+    app.setWindowIcon(QIcon(str(Path(__file__).parent / 'icon.png')))
+    w = Window()
+    w.show()
+    return app.exec()

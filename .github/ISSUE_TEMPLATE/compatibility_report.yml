@@ -1,0 +1,46 @@
+name: Device / Game Compatibility Report
+description: Share verified test results on an Android device (especially ARM Mali, Xclipse, PowerVR, or Adreno GPUs).
+title: "[Compat]: "
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share factual, measured results from your own physical Android device. Never attach game files, keys, firmware, or APKs.
+  - type: input
+    id: game
+    attributes:
+      label: Game Name, Title ID, and Update Version
+      placeholder: "e.g., Game Name · 0100XXXXXXXXXXXX · v1.0.0"
+    validations:
+      required: true
+  - type: textarea
+    id: device
+    attributes:
+      label: Hardware & Driver
+      placeholder: |
+        - Device & OS:
+        - SoC & GPU:
+        - Vulkan driver & version:
+        - NXUnbound version / commit:
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: Observed Status
+      options:
+        - Playable (60 FPS / locked target)
+        - Playable (minor dips or quirks)
+        - In-game / WIP (rendering or gameplay issues)
+        - Boots (title/menu only)
+        - Crashes / Fails to start
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Playtest Summary, Options, and Metrics
+      description: Note docked vs handheld mode, options used (`--fps60`, `--mt-replay`, etc.), observed FPS/frametime, thermal behavior, and any rendering/audio issues.
+    validations:
+      required: true

@@ -1,0 +1,216 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Build the NXUnbound desktop bundle: dist/nxunbound/ with nxunbound.exe (the app, and the Python runtime the pipeline runs engine tools with),
+# the committed nxnative/ tree beside it, documentation, and GPL-3.0-only + upstream MIT + third-party license materials.
+# Also creates dist/nxunbound-<version>-source.tar.gz (Corresponding Source via git archive) and dist/nxunbound-<version>-<os>-<cpu>-deps.txt
+# (exact Python package versions) to satisfy GPLv3 Section 6 / LGPLv3 Section 4.
+#   python packaging/build_bundle.py                 (full binary bundle + source tarball + deps manifest)
+#   python packaging/build_bundle.py --source-only   (Corresponding Source tarball + license check only)
+import argparse, importlib.metadata, os, platform, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DIST, WORK = ROOT / 'dist', ROOT / 'build/pyinstaller'
+APP = DIST / 'nxunbound'
+APPLE_TRANSLATOR = 'nxnative/dm/gfx/tools/dmsh_xlate_bin/'
+PLATFORM = {'win32': 'windows', 'darwin': 'macos'}.get(sys.platform, 'linux') + '-' + ('arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64')
+REQUIRED_LICENSE_FILES = (
+    'LICENSE',
+    'UPSTREAM_MIT_LICENSE',
+    'THIRD_PARTY_NOTICES.md',
+    'CORRESPONDING_SOURCE.txt',
+    'BUILD_PYTHON_DEPS.txt',
+    'nxnative/LICENSE',
+)
+
+
+def git_out(*args, env=None):
+    return subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, text=True, encoding='utf-8',
+                          check=True, env=env).stdout
+
+
+def tracked(tree, prefix):
+    return [p for p in git_out('ls-tree', '-r', '--name-only', '-z', tree, '--', prefix).split('\0') if p]
+
+
+def source_tree(from_worktree):
+    if not from_worktree:
+        if git_out('status', '--porcelain', '--untracked-files=no').strip():
+            sys.exit('Build from a clean checkout or use --from-worktree for a local candidate.')
+        return git_out('rev-parse', 'HEAD^{tree}').strip()
+    with tempfile.TemporaryDirectory() as directory:
+        index = Path(directory) / 'index'
+        original_index = Path(git_out('rev-parse', '--path-format=absolute', '--git-path', 'index').strip())
+        env = dict(os.environ, GIT_INDEX_FILE=str(index))
+        shutil.copy2(original_index, index)
+        git_out('add', '-u', '--', '.', env=env)
+        return git_out('write-tree', env=env).strip()
+
+
+def copy_dependency_licenses(app_dir):
+    license_dir = app_dir / 'licenses'
+    license_dir.mkdir(exist_ok=True)
+    shutil.copy2(ROOT / 'packaging/Qt-LGPL-3.0.txt', license_dir / 'Qt-LGPL-3.0.txt')
+    prefix = Path(sys.base_prefix)
+    python_version = f'{sys.version_info.major}.{sys.version_info.minor}'
+    runtime_licenses = (prefix / 'LICENSE.txt', prefix / 'LICENSE',
+                        prefix / 'share/doc' / f'python{python_version}' / 'copyright')
+    for runtime_license in runtime_licenses:
+        if runtime_license.is_file():
+            shutil.copy2(runtime_license, license_dir / 'CPython-LICENSE.txt')
+            break
+    else:
+        sys.exit('Missing CPython license in the Python installation.')
+    for dist in importlib.metadata.distributions():
+        for entry in dist.files or ():
+            parts = entry.parts
+            if '.dist-info' not in parts[0] or not (parts[1:2] == ('licenses',) or entry.name.upper().startswith(('LICENSE', 'COPYING', 'NOTICE'))):
+                continue
+            target = license_dir.joinpath(*parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(dist.locate_file(entry), target)
+
+
+def python_deps_manifest():
+    rows = sorted(
+        f'{d.metadata["Name"]}=={d.version}'
+        for d in importlib.metadata.distributions()
+        if d.metadata.get('Name')
+    )
+    return '\n'.join(rows) + '\n'
+
+
+def corresponding_source_text(ver, commit, source_name, tree=None):
+    tree_line = f'Source tree:     {tree}\n' if tree else ''
+    commit_label = 'Base Git commit' if tree else 'Git commit'
+    return (
+        'NXUnbound — License and Corresponding Source Notice\n'
+        '===================================================\n\n'
+        f'Version:         {ver}\n'
+        f'{commit_label}: {commit}\n'
+        f'{tree_line}'
+        f'Source archive:  {source_name}\n\n'
+        'License:\n'
+        '  NXUnbound (an independent fork of nx2android) and this binary distribution\n'
+        '  as a whole are licensed under the GNU General Public License v3.0 only\n'
+        '  (GPL-3.0-only); see LICENSE.\n'
+        '  Upstream code from shirai91/nx2android and seedds/nxnative retains its\n'
+        '  original MIT License notices (UPSTREAM_MIT_LICENSE and nxnative/LICENSE).\n'
+        '  All third-party components retain their original licenses as documented\n'
+        '  in THIRD_PARTY_NOTICES.md.\n\n'
+        'Corresponding Source (GPLv3 Section 6):\n'
+        f'  The NXUnbound source snapshot is {source_name}.\n'
+        '  Offer this archive and the accompanying library source alongside the binary.\n'
+        '  You can also rebuild this exact bundle from a clean source checkout:\n'
+        '    1. Install Python 3.11+ and `python -m pip install -r BUILD_PYTHON_DEPS.txt`\n'
+        '    2. On Windows: `python packaging/build_bootloader.py`\n'
+        '    3. Run `python packaging/build_bundle.py`\n'
+        '    4. On Linux (optional AppImage): `python packaging/build_appimage.py`\n\n'
+        'Bundled Third-Party Python / LGPLv3 Libraries:\n'
+        '  Exact Python package versions bundled in this build are listed in\n'
+        '  BUILD_PYTHON_DEPS.txt and their license texts are collected under licenses/.\n'
+        '  PySide6 and Qt use LGPL-3.0-only terms. You may modify or replace them, debug those\n'
+        '  modifications, and run NXUnbound with your build using `python -m gui` from\n'
+        '  the source archive, or rebuild the portable bundle using your modified wheels.\n'
+        '  The Windows build uses the system Microsoft Visual C++ v14 runtime.\n'
+        '  See THIRD_PARTY_NOTICES.md for the separate library source archive.\n'
+    )
+
+
+def build_source_archive(ver, tree='HEAD'):
+    DIST.mkdir(parents=True, exist_ok=True)
+    src_name = f'nxunbound-{ver}-source.tar.gz'
+    src_path = DIST / src_name
+    src_path.unlink(missing_ok=True)
+    subprocess.run(
+        ['git', '-C', str(ROOT), 'archive', '--format=tar.gz', f'--prefix=nxunbound-{ver}-source/', '-o', str(src_path), tree],
+        check=True,
+    )
+    return src_path
+
+
+def verify_license_files(app_dir):
+    missing = [rel for rel in REQUIRED_LICENSE_FILES if not (app_dir / rel).is_file()]
+    if missing:
+        sys.exit(f'Bundle is missing required licensing/compliance files: {", ".join(missing)}')
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='Build NXUnbound binary bundle and GPLv3 Corresponding Source archive.')
+    ap.add_argument('--source-only', action='store_true', help='Only generate the git-archive Corresponding Source tarball and verify root license files.')
+    ap.add_argument('--from-worktree', action='store_true', help='Snapshot changes to tracked files for a local candidate without editing the Git index.')
+    args = ap.parse_args(argv)
+
+    for rel in ('LICENSE', 'nxnative/LICENSE', 'THIRD_PARTY_NOTICES.md'):
+        if not (ROOT / rel).is_file():
+            sys.exit(f'Missing required repository license file: {rel}')
+
+    sys.path.insert(0, str(ROOT))
+    from porter import __version__ as pkg_ver
+    commit = git_out('rev-parse', 'HEAD').strip()
+    short_sha = commit[:8]
+    ver = f'v{pkg_ver}' if pkg_ver else (git_out('describe', '--always', '--dirty').strip() or short_sha)
+    tree = source_tree(args.from_worktree)
+    src_archive = build_source_archive(ver, tree if args.from_worktree else commit)
+    if args.source_only:
+        print(f'{src_archive} ({src_archive.stat().st_size / 2**20:.1f} MB)')
+        return
+
+    if os.name == 'nt':   # the prebuilt launcher is flagged by Windows antivirus engines only
+        sys.path.insert(0, str(ROOT / 'packaging'))
+        import build_bootloader
+        if not build_bootloader.is_local():
+            sys.exit('PyInstaller has its prebuilt bootloader, which antivirus engines flag: run python packaging/build_bootloader.py first')
+    subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--distpath', str(DIST), '--workpath', str(WORK), str(ROOT / 'packaging/nx2android.spec')], check=True)
+    package_frozen(ver, commit, tree, src_archive, args.from_worktree)
+
+
+def package_frozen(ver, commit, tree, src_archive, from_worktree):
+    short_sha = commit[:8]
+    files = [path for path in tracked(tree, 'nxnative') if not path.startswith(APPLE_TRANSLATOR)]
+    for f in files:
+        d = APP / f
+        d.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / f, d)
+    for src, dst in (
+        ('packaging/INSTALL.md', 'INSTALL.md'),
+        ('README.md', 'README.md'),
+        ('CHANGELOG.md', 'CHANGELOG.md'),
+        ('docs/RELEASE_NOTES.md', 'RELEASE_NOTES.md'),
+        ('docs/ARCHITECTURE.md', 'docs/ARCHITECTURE.md'),
+        ('docs/ARCHITECTURE_SUMMARY.md', 'docs/ARCHITECTURE_SUMMARY.md'),
+        ('docs/BRAND_GUIDE.md', 'docs/BRAND_GUIDE.md'),
+        ('docs/COMPATIBILITY_MATRIX.md', 'docs/COMPATIBILITY_MATRIX.md'),
+        ('docs/TESTED_DEVICES.md', 'docs/TESTED_DEVICES.md'),
+        ('docs/DEVELOPMENT_GUIDE.md', 'docs/DEVELOPMENT_GUIDE.md'),
+        ('docs/MALI_DEVELOPMENT.md', 'docs/MALI_DEVELOPMENT.md'),
+        ('docs/UPSTREAM_SYNC.md', 'docs/UPSTREAM_SYNC.md'),
+        ('data/nxunbound_compat.json', 'data/nxunbound_compat.json'),
+        ('LICENSE', 'LICENSE'),
+        ('nxnative/LICENSE', 'UPSTREAM_MIT_LICENSE'),
+        ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md'),
+    ):
+        (APP / dst).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / src, APP / dst)
+    for asset_dir in ('docs/images', 'docs/brand', 'docs/screenshots'):
+        for f in tracked(tree, asset_dir):
+            (APP / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / f, APP / f)
+    (APP / 'VERSION').write_text(f'{ver} ({short_sha})\n', encoding='utf-8')
+    deps_txt = python_deps_manifest()
+    (APP / 'BUILD_PYTHON_DEPS.txt').write_text(deps_txt, encoding='utf-8')
+    deps_out = DIST / f'nxunbound-{ver}-{PLATFORM}-deps.txt'
+    deps_out.write_text(deps_txt, encoding='utf-8')
+    copy_dependency_licenses(APP)
+    (APP / 'CORRESPONDING_SOURCE.txt').write_text(corresponding_source_text(ver, commit, src_archive.name, tree if from_worktree else None), encoding='utf-8')
+    verify_license_files(APP)
+    z = DIST / f'nxunbound-{ver}-{PLATFORM}.zip'
+    z.unlink(missing_ok=True)
+    if sys.platform == 'darwin':
+        subprocess.run(['ditto', '-c', '-k', '--keepParent', str(APP), str(z)], check=True)
+    else:
+        shutil.make_archive(str(z.with_suffix('')), 'zip', DIST, 'nxunbound')
+    print(f'{APP} ({len(files)} nxnative files)\n{z} ({z.stat().st_size / 2**20:.0f} MB)\n{src_archive} ({src_archive.stat().st_size / 2**20:.1f} MB)\n{deps_out}')
+
+
+if __name__ == '__main__':
+    main()

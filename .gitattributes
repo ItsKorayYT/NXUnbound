@@ -1,0 +1,5 @@
+# LF everywhere: shell scripts and assembly run on the device and in the NDK build, and nxnative's files are LF upstream
+* text=auto eol=lf
+
+# The desktop porter builds the translator from source. Keep any Apple-only prebuild outside release archives.
+nxnative/dm/gfx/tools/dmsh_xlate_bin export-ignore
