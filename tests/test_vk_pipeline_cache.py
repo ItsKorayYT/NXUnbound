@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from host_cc import ubsan
+from csrc import LOAD_PROFILE_OFF
 
 ROOT = Path(__file__).resolve().parents[1]
 DM = ROOT / 'nxnative/dm'
@@ -26,6 +27,7 @@ class PipelineCache(unittest.TestCase):
 #include <string.h>
 #include <unistd.h>
 #include <vulkan/vulkan_core.h>
+''' + LOAD_PROFILE_OFF + r'''
 static struct { VkDevice dev; VkPhysicalDevice pd; VkPhysicalDeviceProperties props; VkPipelineCache pcache; } V;
 static unsigned char payload[64];
 static size_t loaded;

@@ -19,7 +19,7 @@ def _parser():
     po.add_argument('--app-name', default='', help='the app\'s name on the device (default: the game\'s name)')
     po.add_argument('--install', action='store_true', help='install on the connected device afterwards')
     po.add_argument('--device', default='', help='adb serial of the device to configure the preset for or install on')
-    po.add_argument('--replace-signer', action='store_true', help='uninstall an app of the same package signed with another key first (deletes its saves)')
+    po.add_argument('--replace-signer', action='store_true', help=argparse.SUPPRESS)
     po.add_argument('--debug', action='store_true', help='a development build: debug information, debuggable, DM_CTL key presses')
     po.add_argument('--experimental', action='store_true', help='try a game not ported to Android yet (a profile guessed from a survey of its files; it may not start)')
     po.add_argument('--package', default='', help="the app's package instead of the profile's (a test install beside another build of the game)")
@@ -61,7 +61,7 @@ def _parser():
     po.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
     po.add_argument('--progress', default='auto', choices=('auto', 'bar', 'lines', 'json', 'off'), help='json: one JSON event per line, for the GUI')
     ins = sub.add_parser('install', help='install a port made earlier'); ins.add_argument('data', help='the data pack folder (<App>-data)'); ins.add_argument('--apk', help='the APK (default: <App>.apk beside the pack)')
-    ins.add_argument('--device', default=''); ins.add_argument('--replace-signer', action='store_true'); ins.add_argument('--progress', default='auto', choices=('auto', 'bar', 'lines', 'json', 'off'))
+    ins.add_argument('--device', default=''); ins.add_argument('--replace-signer', action='store_true', help=argparse.SUPPRESS); ins.add_argument('--progress', default='auto', choices=('auto', 'bar', 'lines', 'json', 'off'))
     _romfs_at(ins)
     dv = sub.add_parser('devices', help='the devices adb sees'); dv.add_argument('--json', action='store_true')
     t = sub.add_parser('tools', help='list, or download, the missing tools (Android NDK, .NET SDK, platform-tools) from Google and Microsoft')
@@ -201,6 +201,9 @@ def _with_progress(mode, fn):
 
 def cmd_port(a):
     from porter import pipeline
+    if a.replace_signer:
+        print('Save protection blocks --replace-signer. Use the original signing key or a separate package ID.', file=sys.stderr)
+        return 2
     offset = a.vercode_offset
     if offset is None:
         env = os.environ.get('NX2A_VERCODE_OFFSET', '').strip() or '0'

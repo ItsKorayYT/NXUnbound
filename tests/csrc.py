@@ -45,6 +45,22 @@ def unit(path):
 
 PACING_INCLUDE = '#include "dm_pacing.c"   /* the frame-pacing policy, compiled in the harness (csrc.pacing_files) */\n'
 
+LOAD_PROFILE_OFF = '''
+static uint64_t vk_prof_now_ns(void) { return 0; }
+static int dm_load_prof_enabled(void) { return 0; }
+#define dm_load_prof_add(phase, calls, bytes, elapsed) ((void)(calls), (void)(bytes), (void)(elapsed))
+'''
+
+PARALLEL_INLINE = '''
+static void vk_parallel_for(uint32_t count, uint32_t grain, void (*worker)(uint32_t, uint32_t, void *), void *ctx) {
+    for (uint32_t start = 0; start < count;) {
+        uint32_t end = count - start < grain ? count : start + grain;
+        worker(start, end, ctx);
+        start = end;
+    }
+}
+'''
+
 
 def pacing_files(folder):
     """Put the frame-pacing policy (nxnative/dm/host/dm_pacing.c, .h) and a stub game_profile.h in a harness's folder, for a harness that cuts

@@ -94,6 +94,7 @@ static VkImageView vk_dummy_view(int dim, int arr, int ms, int storage, int num)
 }
 static VkBuffer vk_zero_buffer(void) { return VK_NULL_HANDLE; }
 static VkBufferView vk_dummy_tbuf(int storage) { (void)storage; return VK_NULL_HANDLE; }
+static VkImageLayout vk_dummy_layout(void) { return VK_IMAGE_LAYOUT_GENERAL; }  // optional sampled-only layouts are off in this fixture
 static VkBufferView vk_tbuf_view(const tex_t *t, int storage) { (void)t; (void)storage; return VK_NULL_HANDLE; }
 static void collect(dmsv_bind *bindings, int nbind, uint32_t want_count, VkDescriptorType want_type) {
 ''' + declarations + r'''

@@ -10,6 +10,8 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
+BENCH_PACKAGE = re.compile(r"org\.nx2a\.bench\.[a-z][a-z0-9]{7,31}\.t[0-9a-f]{16}")
+
 
 def verify_package(path, package):
     # mkapk emits a UTF-16 string pool and a typed string package attribute on the manifest root.
@@ -51,14 +53,14 @@ def verify_package(path, package):
 def main():
     if len(sys.argv) == 4 and sys.argv[1] == "--check":
         _, _, path, package = sys.argv
-        if not re.fullmatch(r"org\.nx2a\.mali\.t[0-9a-f]{16}", package):
-            raise SystemExit("Expected an isolated Mali development package ID")
+        if not BENCH_PACKAGE.fullmatch(package):
+            raise SystemExit("Expected a dedicated benchmark package ID")
         verify_package(path, package)
         return
     apk_tools, source, runtime, key, output = map(Path, sys.argv[1:6])
     package = sys.argv[6]
-    if not re.fullmatch(r"org\.nx2a\.mali\.t[0-9a-f]{16}", package):
-        raise SystemExit("Expected an isolated Mali development package ID")
+    if not BENCH_PACKAGE.fullmatch(package):
+        raise SystemExit("Expected a dedicated benchmark package ID")
     with tempfile.TemporaryDirectory(dir=output.parent) as scratch, zipfile.ZipFile(source) as apk:
         files = set(apk.namelist())
         if "lib/arm64-v8a/libdmhost.so" not in files or "classes.dex" in files:
@@ -68,6 +70,14 @@ def main():
                 "--landscape"]
         if "res/xml/game_mode_config.xml" in files:
             args.append("--game-mode-performance")
+        icon_args = {'icon': '--icon', 'icon_fg': '--icon-fg', 'icon_bg': '--icon-bg'}
+        layers = [name for name in icon_args if f"res/drawable-nodpi-v4/{name}.png" in files]
+        if len(layers) not in (0, 3) and layers != ['icon']:
+            raise SystemExit("Source APK has an incomplete adaptive launcher icon")
+        for name in layers:
+            staged = Path(scratch) / f"{name}.png"
+            staged.write_bytes(apk.read(f"res/drawable-nodpi-v4/{name}.png"))
+            args.extend([icon_args[name], str(staged)])
         if len(sys.argv) == 8:
             layer = Path(sys.argv[7])
             if layer.name != "libVkLayer_khronos_validation.so":

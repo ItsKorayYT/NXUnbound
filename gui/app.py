@@ -329,7 +329,6 @@ class PortTab(QWidget):
         adv_form.setHorizontalSpacing(14)
         adv_form.setVerticalSpacing(8)
 
-        self.replace_signer = QCheckBox('Replace app signed with a different key (uninstalls existing app and clears its saves)')
         self.romfs_at = QLineEdit()
         self.romfs_at.setPlaceholderText('Keep device default (or "app" to move RomFS back to internal app folder)')
         romfs_tip = (
@@ -402,7 +401,6 @@ class PortTab(QWidget):
         adv_form.addRow('Vulkan driver', path_row(self.driver, self.pick_driver))
         adv_form.addRow('System font', path_row(self.shared_font, self.pick_shared_font))
         adv_form.addRow('', self.no_menu_button)
-        adv_form.addRow('', self.replace_signer)
         adv_form.addRow('', self.debug)
         opt_lay.addWidget(self.adv_box)
         outer.addWidget(opt_card)
@@ -742,8 +740,6 @@ class PortTab(QWidget):
             args += ['--out', self.out.text().strip()]
         if self.install.isChecked():
             args.append('--install')
-            if self.replace_signer.isChecked():
-                args.append('--replace-signer')
             args += self.romfs_args()
         if self.device.currentData():
             args += ['--device', self.device.currentData()]
@@ -782,8 +778,6 @@ class PortTab(QWidget):
         args = ['install', self.result['data'], '--apk', self.result['apk'], '--progress', 'json']
         if self.device.currentData():
             args += ['--device', self.device.currentData()]
-        if self.replace_signer.isChecked():
-            args.append('--replace-signer')
         self.run(args + self.romfs_args())
 
     def romfs_args(self):
@@ -997,7 +991,7 @@ class SetupTab(QWidget):
             'adb': 'Detected automatically',
             'out': 'Default: inside the selected game folder',
             'device': 'Default: only connected ADB device',
-            'update_repo': 'Optional: e.g. your-org/NXUnbound (GitHub Releases)',
+            'update_repo': 'Default: ItsKorayYT/NXUnbound (GitHub Releases)',
             'update_channel': 'stable or prerelease',
         }
         for key, label, kind in self.FIELDS:

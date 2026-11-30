@@ -15,7 +15,10 @@ static AWorkDuration *g_wd;
 static void *g_hint = (void *)1;
 static int64_t g_hint_target = 16666667, g_frame_gpu = 6000000;
 static int64_t g_work_start, g_prev_present, g_pace, g_pq, now, observed_work;
-static int increases, reports;
+static int increases, reports, g_mali_perf;
+static int64_t g_gpu_mean, g_replay_mean;
+static _Atomic int g_thermal_status;
+static _Atomic uint64_t g_perf_boosts;
 static int report(void *session, int64_t work) { (void)session; assert(work == 33333333); reports++; return 0; }
 static int increase(void *session, bool cpu, bool gpu, const char *reason) {
     (void)session; (void)gpu; (void)reason; assert(cpu); increases++; return 0;
@@ -26,12 +29,13 @@ static struct {
     void (*wd_cpu)(AWorkDuration *, int64_t), (*wd_gpu)(AWorkDuration *, int64_t);
     int (*report)(void *, int64_t);
     int (*increase)(void *, bool, bool, const char *);
-    void (*update)(void *, int64_t);
+    int (*update)(void *, int64_t);
 } H = {.report = report, .increase = increase};
 static int64_t perf_now(void) { return now; }
 static void hint_init(int64_t period) { assert(period == 16666667); }
 static void gpu_turbo(void) {}
-static void hint_threads_scan(int32_t tid) { (void)tid; }
+static void hint_threads_scan_async(int32_t tid) { assert(tid == 1); }
+static int shown_late(void) { return -1; }  // the fixture has no display timestamps
 static int32_t gettid(void) { return 1; }
 static void adapt_frame(int64_t work, int64_t time) { (void)time; observed_work = work; }
 /* PRODUCTION */

@@ -61,6 +61,8 @@ static uint64_t dm_nvn_frame_count(void) { return 1000000; }
 static uint64_t now_ns(void) { return 0; }
 static void die(const char *fmt, ...) { (void)fmt; abort(); }
 static int cs_on(void) { return 0; }
+static int cmd_shadow_on(void) { return 0; }
+static uint8_t *cmd_shadow_base(const pool_t *pool) { (void)pool; return NULL; }
 static void cs_op(uint32_t op, uint32_t size) { (void)op; (void)size; }
 static struct { uint64_t waste, hostseg, grants, grant_bytes, grant_min, grant_max, cbs, bytes, recs; } g_cs;
 static pthread_mutex_t g_cs_mu = PTHREAD_MUTEX_INITIALIZER;

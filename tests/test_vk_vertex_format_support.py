@@ -22,7 +22,7 @@ static struct {
     VkPhysicalDevice pd;
     VkDevice dev;
     VkPipelineCache pcache;
-    int has_divisor, has_depth_clip_ctl, has_dynrender;
+    int has_divisor, has_depth_clip_ctl, has_dynrender, has_pipe_exec;
 } V = { .has_dynrender = 1 };
 typedef struct { VkFormat vk; } vkfmt_t;
 static const vkfmt_t *vk_fmt(int f) {
@@ -60,6 +60,10 @@ static VkRenderPass rp_compat(uint32_t n, const uint32_t *c, uint32_t d, uint32_
     (void)n; (void)c; (void)d; (void)s; return VK_NULL_HANDLE;
 }
 static void vk_pipeline_cache_changed(void) {}
+int g_vk_pipe_stats_on;
+void vk_prof_pipe_stats_gfx(VkPipeline pipeline, uint64_t vs, uint64_t fs, uint64_t gs, uint32_t targets, uint32_t color, uint32_t depth) {
+    (void)pipeline; (void)vs; (void)fs; (void)gs; (void)targets; (void)color; (void)depth;
+}
 #define VKLOG(...) do { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
 #define LOG(...) VKLOG(__VA_ARGS__)
 #define VKRED_ONCE(id, ...) VKLOG(__VA_ARGS__)

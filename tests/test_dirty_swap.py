@@ -6,6 +6,7 @@ import unittest
 
 import sys; sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_cc   # noqa: E402
+import csrc  # noqa: E402
 
 
 class DirtySwap(unittest.TestCase):
@@ -291,7 +292,7 @@ int main(void) {
     nvn_dirty_remove_range(mem); nvn_dirty_remove_range(mem + (ns - 32) * pg);
     return 0;
 }
-'''.replace('DIRTY', dirty).replace('ZCFILL', zc)
+'''.replace('DIRTY', dirty).replace('ZCFILL', csrc.PARALLEL_INLINE + zc)
         with tempfile.TemporaryDirectory(prefix='nx2a-dirty-swap-') as tmp:
             c, exe = Path(tmp) / 'check.c', Path(tmp) / 'check'
             c.write_text(harness)

@@ -16,7 +16,7 @@ static int slot_cookie, create_calls, fail_n;
 #define VKRED_ONCE(...) ((void)red_calls++)
 static struct { VkDevice dev; VkPhysicalDevice pd; int has_gs; } V;
 static uint64_t g_tex_frame, g_bar_full_gen;
-static int g_bar_need_full, g_vs_read_rt;
+static int g_bar_need_full, g_vs_read_rt, g_bar_dirty;
 static tex_t src, dst;
 static vkimg_t images[16];
 static int nimages, copies, blits, resolves, retired, barriers, same_image;

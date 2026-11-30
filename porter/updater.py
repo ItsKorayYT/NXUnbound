@@ -14,6 +14,7 @@ from pathlib import Path
 from porter import __version__, compat, config
 
 CHANNELS = ('stable', 'prerelease')
+OFFICIAL_REPO = 'ItsKorayYT/NXUnbound'
 METADATA_NAME = 'nxunbound_compat.json'
 METADATA_LIMIT = 4 * 1024 * 1024
 INSTRUCTIONS = (
@@ -128,7 +129,7 @@ def select_release(releases, current_version=__version__, channel='stable', plat
 
 def check_updates(repo='', channel='', current_version=__version__):
     cfg = config.load()
-    raw = repo or cfg.get('update_repo') or os.environ.get('NXUNBOUND_UPDATE_REPO') or ''
+    raw = repo or cfg.get('update_repo') or os.environ.get('NXUNBOUND_UPDATE_REPO') or OFFICIAL_REPO
     chan = (channel or cfg.get('update_channel') or 'stable').strip().lower()
     result = dict(configured=bool(raw.strip()), repo=raw, channel=chan,
                   current_version=current_version, update_available=False)

@@ -37,7 +37,7 @@ def production():
         header = header.replace('X(' + name + ')', '')
     state = replay[replay.index('static struct {'):replay.index('} S;') + 4]
     state += '\n' + '\n'.join(line for line in replay.splitlines() if line.endswith('} stimg_t;') or line.startswith((
-        'static stimg_t g_stimg', 'static int g_narrow_bar,', 'static uint64_t g_bar_full_gen ')))
+        'static stimg_t g_stimg', 'static int g_narrow_bar,', 'static int g_bar_dirty,', 'static uint64_t g_bar_full_gen ')))
     slots = core[core.index('#define SCRATCH_BLOCK'):core.index('static uint64_t pool_merge_back')]
     drvs = replay[replay.index('static uint32_t g_dispatch'):replay.index('// vk_samp_by_id without')]
     cache = replay[replay.index('enum { SETC'):replay.index('// A binding that runs past')]
@@ -48,7 +48,7 @@ def production():
     infl = core[core.index('typedef struct { uint64_t lo, hi, fence; const uint8_t *data; uint8_t *own; }'):core.index('int vk_ubd_overlaps')]
     functions = ''.join(function(core, sig) for sig in [
         'static vkpool_t *pool_find(', 'vkpool_t *vk_pool_of(', 'uint32_t vk_pool_gen(', 'int vk_buf_at(',
-        'static vksub_t *cur(', 'void *vk_scratch(', 'void vk_img_barrier_all('])
+        'static vksub_t *cur(', 'void *vk_scratch(', 'void vk_img_barrier_all(', 'void vk_img_barrier_compute('])
     # Single-line production functions need their line, not the next function.
     for sig in ['vkpool_t *vk_pool_of(', 'uint32_t vk_pool_gen(', 'static vksub_t *cur(']:
         functions = functions.replace(function(core, sig), next(x for x in core.splitlines() if x.startswith(sig)) + '\n')

@@ -162,21 +162,17 @@ class Adb:
 
     # ---- install ----
     def install(self, apk, package, replace_signer=False):
-        """adb install -r. A package installed with another signing key cannot be updated: replace_signer uninstalls it first (its saves in internal storage go with it)"""
+        """Install through Android's data-preserving package update path."""
+        if replace_signer:
+            raise AdbError('Save protection blocks --replace-signer. Use the original signing key or a separate package ID.')
         try: self.run('install', '-r', apk, timeout=600, retries=1)
         except AdbError as e:
             if 'INSTALL_FAILED_VERSION_DOWNGRADE' in str(e):   # Android installs over the same versionCode, never over a higher one
                 have = self.version_code(package)
                 raise AdbError(f'{package} is installed with a higher versionCode{f" ({have})" if have else ""} (a port of a later game version, a rebuild with --vercode-offset): '
-                               'port again with a --vercode-offset that lifts this build above it (the saves stay), install it beside that one with --package, '
-                               'or uninstall that one on the device (its saves are deleted with it)') from e
+                               'port again with a --vercode-offset that lifts this build above it (the saves stay), or install beside it with --package') from e
             if 'INSTALL_FAILED_UPDATE_INCOMPATIBLE' not in str(e): raise
-            if not replace_signer:
-                raise AdbError(f'{package} is installed with another signing key (another build of the game, a development build): '
-                               'uninstall it on the device, or install with --replace-signer (its saves are deleted with it)') from e
-            self.log(f'{package} has another signing key: uninstalling it first')
-            self.run('uninstall', package, timeout=300, retries=1)
-            self.run('install', apk, timeout=600, retries=1)
+            raise AdbError(f'{package} is installed with another signing key. Use the original signing key or a separate package ID.') from e
 
     def start_app(self, package):
         """Start the installed package's launcher, including optional Java activities and older ports."""

@@ -8,6 +8,7 @@ param(
     [string]$Action,
     [string]$Serial,
     [ValidatePattern('^$|^[0-9A-Fa-f]{16}$')][string]$TitleId = '',
+    [ValidateScript({ $_ -cmatch '\A[a-z][a-z0-9]{7,31}\z' })][string]$BenchmarkSession,
     [ValidatePattern('^$|^[a-zA-Z0-9_.]+$')][string]$Model = '',
     [ValidatePattern('^$|^[a-zA-Z0-9_.]+$')][string]$DeviceCode = '',
     [string]$Adb,
@@ -42,7 +43,11 @@ if ($Action -in 'Build','Pack','Install','Stage','Launch','Stop','Config','Input
     throw 'Provide the 16-hex-character title ID via -TitleId (for example -TitleId 01006B601380E000).'
 }
 $TitleId = $TitleId.ToUpperInvariant()
-$devPackage = if ($TitleId) { 'org.nx2a.mali.t' + $TitleId.ToLowerInvariant() } else { '' }
+$benchAction = $Action -in 'Pack','Install','Stage','Launch','Stop','Config','Input' -or ($Action -eq 'Capture' -and !$Original)
+if ($benchAction -and ($Original -or !$BenchmarkSession)) {
+    throw 'Provide a dedicated -BenchmarkSession for this action. Only Capture can use -Original.'
+}
+$devPackage = if ($TitleId -and $BenchmarkSession) { "org.nx2a.bench.$BenchmarkSession.t" + $TitleId.ToLowerInvariant() } else { '' }
 $package = if (!$TitleId) { '' } elseif ($Original) { 'org.nx2a.t' + $TitleId.ToLowerInvariant() } else { $devPackage }
 $remote = if ($package) { "/sdcard/Android/data/$package/files" } else { '' }
 $apk = if ($ApkPath) { [IO.Path]::GetFullPath($ApkPath) } else { Join-Path $Output 'mali-dev.apk' }
@@ -165,7 +170,6 @@ if ($Action -in 'Device','Install','Stage','Launch','Stop','Config','Input','Cap
         $bundled = Join-Path $toolchains 'platform-tools/adb.exe'
         $Adb = if (Test-Path -LiteralPath $bundled) { $bundled } else { 'adb' }
     }
-    if ($Original -and $Action -in 'Install','Stage','Launch','Stop','Config','Input') { throw 'This action requires the isolated development package.' }
     $Serial = Resolve-PhysicalDevice
 }
 
@@ -237,6 +241,9 @@ switch ($Action) {
             break
         }
         $ConfigFile = (Resolve-Path -LiteralPath $ConfigFile).Path
+        if (Select-String -LiteralPath $ConfigFile -Pattern '^\s*DM_SAVE\s*=' -Quiet) {
+            throw 'Save protection blocks a DM_SAVE override in benchmark configuration.'
+        }
         $pending = "$remote/env.$([guid]::NewGuid().ToString('N')).tmp"
         try {
             Invoke-Device @('push', $ConfigFile, $pending)

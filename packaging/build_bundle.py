@@ -50,6 +50,9 @@ def copy_dependency_licenses(app_dir):
     license_dir = app_dir / 'licenses'
     license_dir.mkdir(exist_ok=True)
     shutil.copy2(ROOT / 'packaging/Qt-LGPL-3.0.txt', license_dir / 'Qt-LGPL-3.0.txt')
+    if sys.platform == 'win32':
+        for name in ('WINDOWS_NATIVE_NOTICES.txt', 'QT_WINDOWS_NOTICES.txt'):
+            shutil.copy2(ROOT / 'packaging' / name, license_dir / name)
     prefix = Path(sys.base_prefix)
     python_version = f'{sys.version_info.major}.{sys.version_info.minor}'
     runtime_licenses = (prefix / 'LICENSE.txt', prefix / 'LICENSE',
@@ -101,7 +104,8 @@ def corresponding_source_text(ver, commit, source_name, tree=None):
         f'  The NXUnbound source snapshot is {source_name}.\n'
         '  Offer this archive and the accompanying library source alongside the binary.\n'
         '  You can also rebuild this exact bundle from a clean source checkout:\n'
-        '    1. Install Python 3.11+ and `python -m pip install -r BUILD_PYTHON_DEPS.txt`\n'
+        '    1. See the build instructions in the Corresponding Source for the pinned Python\n'
+        '       runtime. Install the Python packages from BUILD_PYTHON_DEPS.txt.\n'
         '    2. On Windows: `python packaging/build_bootloader.py`\n'
         '    3. Run `python packaging/build_bundle.py`\n'
         '    4. On Linux (optional AppImage): `python packaging/build_appimage.py`\n\n'

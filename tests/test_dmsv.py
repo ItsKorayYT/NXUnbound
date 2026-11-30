@@ -241,6 +241,7 @@ class HostReader(unittest.TestCase):   # native bundle reader and vk_shader_q th
 #include <unistd.h>
 #include "zstd.h"
 #include "nvn_hmap.h"
+''' + csrc.LOAD_PROFILE_OFF + r'''
 #define VKLOG(...) (fprintf(stderr, __VA_ARGS__), fputc('\n', stderr))
 // Guard all pages after the index before vk_shaders_open can touch them.
 // Fixtures place both SPIR-V and reflection entirely on those pages.
@@ -262,6 +263,7 @@ typedef uint64_t VkDeviceSize;
 static nvn_hmap g_shaders = {.klen = 16};
 static pthread_mutex_t g_sh_mu = PTHREAD_MUTEX_INITIALIZER;
 ''' + lookup + r'''
+    (void)rw0;  // shader rewrite profiling comes after the cut below
     // The production path above validates and consumes reflection. Stop before
     // Vulkan rewriting/module creation, retaining its SPIR-V for the assertions.
     s->spv = w; s->nspv = nw;

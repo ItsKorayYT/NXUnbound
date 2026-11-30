@@ -10,6 +10,7 @@ from zipfile import ZipFile
 
 
 LOCK = Path(__file__).with_name('windows-x64-requirements.txt')
+NATIVE_LOCK = Path(__file__).with_name('windows-native-sources.json')
 FIXED_SOURCES = (
     ('https://www.python.org/ftp/python/3.12.14/Python-3.12.14.tar.xz',
      '5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a'),
@@ -31,11 +32,11 @@ def pypi_sources():
         with urlopen(f'https://pypi.org/pypi/{name}/{version}/json', timeout=60) as response:
             release = json.load(response)
         sdist, = [entry for entry in release['urls'] if entry['packagetype'] == 'sdist']
-        yield sdist['url'], sdist['digests']['sha256']
+        yield sdist['filename'], sdist['url'], sdist['digests']['sha256']
 
 
-def fetch(url, expected, cache):
-    path = cache / url.rsplit('/', 1)[-1]
+def fetch(name, url, expected, cache):
+    path = cache / name
     if path.is_file():
         with path.open('rb') as source:
             if hashlib.file_digest(source, 'sha256').hexdigest() == expected:
@@ -62,15 +63,19 @@ def main():
     args = parser.parse_args()
     args.cache.mkdir(parents=True, exist_ok=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    sources = []
-    for url, digest in (*FIXED_SOURCES, *pypi_sources()):
-        sources.append((fetch(url, digest, args.cache), digest, url))
+    native = json.loads(NATIVE_LOCK.read_text(encoding='utf-8'))
+    fixed = [(url.rsplit('/', 1)[-1], url, digest) for url, digest in FIXED_SOURCES]
+    pinned = [(row['file'], row['url'], row['sha256']) for row in native]
+    sources = [(fetch(name, url, digest, args.cache), digest, url)
+               for name, url, digest in (*fixed, *pypi_sources(), *pinned)]
     with ZipFile(args.output, 'w') as archive:
         for path, _, _ in sources:
             archive.write(path, path.name)
         archive.writestr('SHA256SUMS.txt', ''.join(f'{digest}  {path.name}\n' for path, digest, _ in sources))
         archive.writestr('SOURCE_URLS.txt', ''.join(f'{path.name}\t{url}\n' for path, _, url in sources))
         archive.write(LOCK, LOCK.name)
+        archive.write(NATIVE_LOCK, NATIVE_LOCK.name)
+        archive.write(LOCK.with_name('pillow-winbuild-versions.json'), 'pillow-winbuild-versions.json')
     print(f'{args.output} contains {len(sources)} verified upstream archives.')
 
 

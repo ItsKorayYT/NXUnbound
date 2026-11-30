@@ -59,7 +59,7 @@ class Options:
     app_name: str = ''                 # the launcher label (default: the game's name in its control data)
     install: bool = False              # install on the device after packing
     device: str = ''                   # adb serial
-    replace_signer: bool = False       # uninstall an app of the same package signed with another key
+    replace_signer: bool = False       # rejected by the installer to preserve saves
     debug: bool = False                # a development build: debug information, debuggable, DM_CTL
     experimental: bool = False         # a game not ported to Android yet: a provisional profile from upstream's survey (or a copy of its iOS profile), status experimental
     package: str = ''                  # the app's package instead of the profile's (a test install beside another build of the game)

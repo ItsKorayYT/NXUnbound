@@ -26,11 +26,11 @@ class BCDecode(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         lib = Path(cls.tmp.name) / 'bc.so'
         source = (ROOT / 'nxnative/dm/android/gfx_vk_tex.c').read_text()
-        adapter = csrc.between(source, 'static void bc_decode(', 'static pthread_mutex_t g_fmt_mu')
+        adapter = csrc.between(source, '// Decodes BC blocks', 'static pthread_mutex_t g_fmt_mu')
         wrapper = Path(cls.tmp.name) / 'adapter.c'
-        wrapper.write_text('#include <stdint.h>\n#include <stdlib.h>\n#include "nvn_bc.h"\n'
+        wrapper.write_text('#include <stdint.h>\n#include <stdlib.h>\n#include <string.h>\n#include "nvn_bc.h"\n'
                            'typedef struct {unsigned dec, dbpp;} vkfmt_t;\n'
-                           '#define die(...) abort()\n' + adapter +
+                           '#define die(...) abort()\n' + csrc.LOAD_PROFILE_OFF + csrc.PARALLEL_INLINE + adapter +
                            '\nvoid legacy_decode(unsigned dec, unsigned pixel, const uint8_t *src, size_t pitch, '
                            'uint32_t w, uint32_t h, uint32_t z, uint8_t *dst) {'
                            'vkfmt_t f={dec,pixel};vk_bc_decode(&f,src,pitch,w,h,z,dst);}\n')

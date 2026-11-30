@@ -70,6 +70,9 @@ void vk_end_pass(void) { S.pass_open = 0; }
 int vk_sub_open(void) { return 1; }
 VkCommandBuffer vk_cmd(void) { return (VkCommandBuffer)2; }
 static void wait_fence(uint64_t fence);
+static void wait_recycled(uint64_t fence) { wait_fence(fence); }
+static void df_async_drain(uint64_t done) { (void)done; }
+static void df_destroy_one(int kind, void *a, void *b) { (void)kind; (void)a; (void)b; abort(); }
 void img_sub_free_(void *p) { abort(); }
 
 // Vulkan allocation and command sink: host and device argument bytes are separate.

@@ -1,12 +1,12 @@
 # Publishing NXUnbound v0.5.0-rc1
 
-Use a new or empty GitHub repository for the reviewed public history. The verified Windows and source artifacts must match the public commit. Set `$Repo` to the approved repository and run these commands from the `NXUnbound-public` checkout only after release approval. `git push` uses the destination URL directly.
+Use the reviewed public history from the `NXUnbound-public` checkout. The verified Windows and source artifacts must match the public commit. Verify the destination is ready for the first public push and run these commands only after release approval. `git push` uses the destination URL directly.
 
 ```powershell
-$Repo = 'OWNER/NXUnbound'
+$Repo = 'ItsKorayYT/NXUnbound'
 $Public = (Get-Location).Path
 $Root = Split-Path $Public -Parent
-$Assets = Join-Path $Root 'NXUnbound-v0.5.0-rc1-public-beta'
+$Assets = Join-Path $Root 'NXUnbound-v0.5.0-rc1-release'
 $Tag = 'v0.5.0-rc1'
 $Commit = (Get-Content (Join-Path $Assets 'RELEASE_COMMIT.txt') -Raw).Trim()
 $Target = "https://github.com/$Repo.git"
@@ -38,4 +38,6 @@ Review the draft and confirm both source archives and checksums are listed along
 gh release edit v0.5.0-rc1 --repo $Repo --draft=false --prerelease --latest=false
 ```
 
-The desktop update checker accepts `$Repo` in Setup & Tools. Choose **Prerelease** to receive beta releases. Upload compatibility-only updates separately under a `compat-YYYY.MM.DD-N` tag when appropriate. [GitHub CLI release documentation](https://cli.github.com/manual/gh_release_create)
+The desktop update checker defaults to `$Repo` and accepts an override in Setup & Tools. Choose **Prerelease** to receive beta releases. Upload compatibility-only updates separately under a `compat-YYYY.MM.DD-N` tag when appropriate. [GitHub CLI release documentation](https://cli.github.com/manual/gh_release_create)
+
+The Windows release build uses the x64 CPython 3.12.14 install-only archive from Python Build Standalone `20260825`. The download and SHA-256 verification are in `.github/workflows/release-windows.yml`. Build with that interpreter and the dependencies in `packaging/windows-x64-requirements.txt` to match the third-party source inventory. The runtime and image library notices are in `licenses/WINDOWS_NATIVE_NOTICES.txt` inside the desktop bundle.

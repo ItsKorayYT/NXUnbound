@@ -34,6 +34,7 @@ class CubeViews(unittest.TestCase):
 #include <stdarg.h>
 #include "nxnative/dm/gfx/nvn/nvn_obj.h"
 #include "nxnative/dm/gfx/nvn/nvn_hmap.h"
+''' + csrc.LOAD_PROFILE_OFF + r'''
 #define VKLOG(...) ((void)0)
 static int red_calls;
 static char last_red[512];
@@ -94,7 +95,7 @@ static VkImageView vk_dummy_view(int dim, int arr, int ms, int storage, int is_i
         # Execute the actual image setup through its saved creation flags; GPU
         # allocation/upload is outside this host-only compatibility regression.
         setup = between(tex, 'static vkimg_t *img_new(', '    VkResult r = vkCreateImage(')
-        code += setup + '    return im;\n}\n'
+        code += setup + '    (void)lp_t0;  // allocation profiling comes after the cut\n    return im;\n}\n'
         code += between(tex, 'typedef struct vview', '// ---------------- texture / sampler ID tables')
         code += between(exe, 'enum { TVC =', 'static uint64_t g_num_um')
         for signature in ('int vk_opt_layout_on(', 'VkImageLayout vk_img_rest_layout(', 'VkImageLayout vk_dummy_layout('):

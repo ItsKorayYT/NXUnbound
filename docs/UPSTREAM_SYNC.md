@@ -2,6 +2,8 @@
 
 NXUnbound follows [shirai91/nx2android](https://github.com/shirai91/nx2android). The public snapshot records its last reviewed [upstream baseline](../data/upstream-baseline.txt). The archived private checkpoints are documented in [Upstream provenance](UPSTREAM_PROVENANCE.md).
 
+On `ItsKorayYT/NXUnbound`, enable GitHub Actions and put the upstream sync workflow on the default branch to enable scheduled and manual reports. The analyzer uses the canonical upstream URL directly. The optional draft-PR controls below are configured in the official repository's Actions settings.
+
 ## Scheduled and manual reports
 
 The read-only check runs at 06:00 UTC and supports manual dispatch. It fetches upstream into a local tracking ref, compares the reviewed baseline with the upstream tip, and reports new commits, profile changes, dependency changes, and conflicts. The analyzer uses Git objects and does not change the worktree. It stops if upstream rewrites the tracking ref or the tip does not descend from the reviewed baseline.

@@ -166,10 +166,18 @@ def apk_asks_access(apk):   # whether the APK asks for All files access: one mad
 def install(apk, data, adb_exe, serial=None, replace_signer=False, romfs_at=None, romfs_push=False):
     """romfs_at: a folder on the device that holds the game's RomFS (romfs_push: push the pack's RomFS into it first), 'app' for the app's files folder, None: as the
     device has it (an earlier --romfs-at install's folder, else the files folder)"""
+    if replace_signer:
+        raise BuildError('Save protection blocks --replace-signer. Use the original signing key or a separate package ID.')
     apk, data = Path(apk), Path(data)
     man = datapack.read_manifest(data)
     if not man: raise BuildError(f'not a data pack (no {datapack.MANIFEST}): {data}')
     if not apk.is_file(): raise BuildError(f'no APK: {apk}')
+    allowed = {datapack.MANIFEST, 'env.txt', 'settings.txt', 'shaders.dmsv', 'fpslock.tsv', 'nintendo_ext.ttf', 'standard.ttf'}
+    for entry in data.iterdir():
+        if entry.is_symlink() or (entry.name not in (datapack.OWNED if entry.is_dir() else allowed)):
+            raise BuildError(f'Unexpected data pack entry {entry.name!r}. Use a generated pack with game data only.')
+    if re.search(r'^\s*DM_SAVE\s*=', (data / 'env.txt').read_text(encoding='utf-8'), re.M):
+        raise BuildError('Save protection blocks a DM_SAVE override in the data pack.')
     if not adb_exe: raise BuildError('adb not found: install Android platform-tools, or set its path with `porter config adb <path>`')
     files = datapack.files_folder(man['package'])
     target = romfs_target(romfs_at, files)
@@ -247,17 +255,17 @@ def install(apk, data, adb_exe, serial=None, replace_signer=False, romfs_at=None
                 elif (tfree := adb.free_bytes(target)) is not None and push > tfree: raise BuildError(f'{target}\'s volume has {tfree / 2**30:.1f} GB free; the RomFS needs {push / 2**30:.1f} GB more')
         else: need = man['bytes'] - sum(have.values())
         if free is not None and need > free: raise BuildError(f'the device has {free / 2**30:.1f} GB free; the game needs {need / 2**30:.1f} GB more')
-        if target and not replace_signer and adb.installed(man['package']):   # an update: the grant (the app's uid's, which the update keeps) before the APK goes in
+        if target and adb.installed(man['package']):   # the update keeps the app's UID and its grant
             PROG.set(step='granting the app All files access')
             ok, state = adb.storage_access(man['package'], grant=True)
             if not ok and adb.requests_permission(man['package'], ACCESS if adb.sdk() >= 30 else 'android.permission.READ_EXTERNAL_STORAGE'):
                 raise BuildError(f'the app needs All files access to read {target}, and the device did not grant it over adb ({state}): allow it on the device '
                                  f'({ACCESS_HOW.format(name=man["name"])}), then install again')
         PROG.set(step=f'installing {apk.name}')
-        adb.install(apk, man['package'], replace_signer=replace_signer)
+        adb.install(apk, man['package'])
         PROG.set(step='letting the app create its files folder')
         if adb.prepare_app_files(man['package']): say('started the app once so Android made its files folder (it stops at once without its data)')
-        if target:   # after the install too: a new package, one --replace-signer made again, or an update from an APK that did not ask for the access (granted above
+        if target:   # after the install too: a new package or an update from an APK that did not ask for the access (granted above
             # when it did) has no grant yet. Before the push, so a refusal leaves the data as it was: a new app has none, and an older APK's update is the one case
             # that cannot be refused before the APK goes in
             PROG.set(step='granting the app All files access')
@@ -265,11 +273,11 @@ def install(apk, data, adb_exe, serial=None, replace_signer=False, romfs_at=None
             if not ok: raise BuildError(f'the app needs All files access to read {target}, and the device did not grant it over adb ({state}): allow it on the device '
                                         f'({ACCESS_HOW.format(name=man["name"])}), then install again')
             say(f'{state}: the app reads its RomFS from {target}')
-        if own and (now := adb.remote_sizes(target)) != there:   # again: an install with --replace-signer uninstalls first, and Android deletes the card folder with the app
-            say(f'{target} changed during the install (an uninstall deletes it with the app): {len(now):,} of its {len(there):,} files are left')
+        if own and (now := adb.remote_sizes(target)) != there:
+            say(f'{target} changed during the install: {len(now):,} of its {len(there):,} files are left')
             there = now; missing, other, extra = romfs_diff(rom, there); changed = [r for r in changed if there.get(r) == rom[r]]
         PROG.set(step='pushing the game data', done=0, total=man['bytes'] - sum(rom.values()), unit='B'); pushing = True
-        have = adb.remote_sizes(files)   # again: an install with --replace-signer uninstalls first, and Android deletes the files folder with the app
+        have = adb.remote_sizes(files)
         if not target and seed_from_sibling(adb, man, files, have, data): have = adb.remote_sizes(files)   # another port of the game on the device gives its RomFS / DLC
         PROG.set(step='pushing the game data')
         pushed = dict(skip=(datapack.MANIFEST,) + (('env.txt',) if target else ()), exclude=(datapack.ROMFS,) if target else ())

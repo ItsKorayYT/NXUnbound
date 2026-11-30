@@ -99,7 +99,7 @@ static int checked_mprotect(void *a, size_t n, int prot) {
 }
 #define mprotect checked_mprotect
 DIRTY
-typedef struct { uint64_t lo, hi, mem; uint8_t *shadow; int synced, flags, baseline_complete, noncoherent, zero_copy; uint8_t *baseline; uint64_t stamp, stamp0; const void *span; } vkpool_t;
+typedef struct { uint64_t lo, hi, mem; uint8_t *shadow; int synced, flags, baseline_complete, noncoherent, zero_copy, wc_coherent; uint8_t *baseline; uint64_t stamp, stamp0; const void *span; } vkpool_t;
 static vkpool_t g_pool[5]; static int g_npool = 5;
 static pthread_rwlock_t g_pool_mu = PTHREAD_RWLOCK_INITIALIZER;
 struct vksub { struct { uint64_t lo, hi; } gw[2]; int ngw, readback_ranges; };
@@ -108,6 +108,13 @@ static int mem_diag_on(void) { return diag_enabled; }
 static uint64_t reasons[4], reason_sizes[4];
 static void mem_diag_baselines(const uint64_t c[4], const uint64_t b[4]) { memcpy(reasons,c,sizeof reasons); memcpy(reason_sizes,b,sizeof reason_sizes); }
 static uint64_t mem_diag_ns(void) { static uint64_t ns; return ++ns; }
+static void vk_prof_atrace_begin(const char *name) { (void)name; }
+static void vk_prof_atrace_end(void) {}
+static int vk_prof_timeline_active(void) { return 0; }
+uint64_t dm_nvn_frame_count(void) { return 0; }
+static void vk_prof_tl_pools_sync(uint64_t frame, uint64_t ns, uint64_t bytes, uint64_t calls) {
+    (void)frame; (void)ns; (void)bytes; (void)calls;
+}
 static uint64_t diag_invalidate_calls, diag_invalidate_bytes;
 static void mem_diag_copyback(uint64_t total, uint64_t invalid_ns, uint64_t calls, uint64_t bytes) {
     assert(total>=invalid_ns && (calls ? invalid_ns>0 : invalid_ns==0));
@@ -154,7 +161,7 @@ static void *snapshot_memcpy(void *dst, const void *src, size_t n) {
 static unsigned cleans, completed_cleans, waits;
 static void dc_cvac_range(const void *addr, size_t bytes) { assert(addr && bytes); cleans++; }
 static void dc_cvac_wait(void) { assert(cleans > completed_cleans); completed_cleans = cleans; waits++; }
-SYNC
+/* POOL_SYNC */
 #undef memcpy
 COPY_BACK
 static void handle_fault(int sig, siginfo_t *info, void *uc) {
@@ -211,13 +218,15 @@ int main(int argc, char **argv) {
             assert(g_pool[0].baseline == NULL);   // a zero-copy pool never allocates a baseline
             return 0;
         }
-        if (mode == 21 || mode == 22) {
+        if (mode >= 21 && mode <= 24) {
             // A tracked Mali allocation still gets a full initial clean. Subsequent writes to one
             // block are cleaned through the two-generation window before clean blocks can be skipped.
             const size_t block = 64 << 10;
             assert(size > 2 * block);
             size_t dirty_bytes = block + (size - 2 * block < block ? size - 2 * block : block);
-            assert(setenv("DM_VK_MALI_BATCH_DSB", mode == 22 ? "1" : "0", 1) == 0);
+            int fast = mode >= 23, batch = (mode == 22 || mode == 24);
+            assert(setenv("DM_VK_MALI_FAST_SYNC", fast ? "1" : "0", 1) == 0);
+            assert(setenv("DM_VK_MALI_BATCH_DSB", batch ? "1" : "0", 1) == 0);
             g_pool[0] = (vkpool_t){.lo=(uintptr_t)mem, .hi=(uintptr_t)(mem + size), .zero_copy=1};
             V.props.vendorID = 0x13b5;
             nvn_dirty_add_range(mem, size);
@@ -231,13 +240,18 @@ int main(int argc, char **argv) {
             mem[16] = 37;
             mem[2 * block + 16] = 39;
             vk_pools_sync_(NULL);
-            assert(g_sync_bytes == size + dirty_bytes && completed_cleans == 3);
-            assert(waits == (mode == 22 ? 2u : 3u));
+            // Fast sync cleans the two writable host pages. The fallback cleans their 64 KiB blocks.
+            uint64_t first_clean = fast ? 2 * pg : dirty_bytes;
+            assert(g_sync_bytes == size + first_clean && completed_cleans == 3);
+            unsigned waited_after_write = fast || batch ? 2 : 3;
+            assert(waits == waited_after_write);
             vk_pools_sync_(NULL);
-            assert(g_sync_bytes == size + 2 * dirty_bytes && completed_cleans == 5);
-            assert(waits == (mode == 22 ? 3u : 5u));
+            uint64_t cleaned = size + first_clean + (fast ? 0 : dirty_bytes);
+            unsigned clean_calls = fast ? 3 : 5;
+            assert(g_sync_bytes == cleaned && completed_cleans == clean_calls);
+            assert(waits == (fast ? waited_after_write : batch ? 3u : 5u));
             vk_pools_sync_(NULL);
-            assert(g_sync_bytes == size + 2 * dirty_bytes && completed_cleans == 5);
+            assert(g_sync_bytes == cleaned && completed_cleans == clean_calls);
             assert(mem[16] == 37 && mem[2 * block + 16] == 39);
             assert(!g_pool[0].baseline && !g_pool[0].shadow);
             nvn_dirty_remove_range(mem);
@@ -480,14 +494,14 @@ int main(int argc, char **argv) {
     assert(munmap(mem, size * 5) == 0);
     return 0;
 }
-'''.replace('DIRTY', dirty).replace('CACHE_SYNC', cache_sync).replace('SYNC', sync).replace('COPY_BACK', copy_back)
+'''.replace('DIRTY', dirty).replace('CACHE_SYNC', cache_sync).replace('/* POOL_SYNC */', sync).replace('COPY_BACK', copy_back)
         with tempfile.TemporaryDirectory(prefix='nx2a-copyback-') as tmp:
             c, exe = Path(tmp) / 'check.c', Path(tmp) / 'check'
             c.write_text(harness)
             subprocess.run(['cc', '-std=gnu11', '-pthread', '-Wall', '-Wextra', '-Werror',
                             '-Wno-misleading-indentation', str(c), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True, timeout=15)
-            for case in ('4', '5', '6', '7', '8', '9', '10', '11', '12', '15', '16', '17', '18', '19', '20', '21', '22'):
+            for case in ('4', '5', '6', '7', '8', '9', '10', '11', '12', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24'):
                 subprocess.run([str(exe), case], check=True, timeout=15)
             for case in ('13', '14'):
                 result = subprocess.run([str(exe), case], capture_output=True, text=True, timeout=15)

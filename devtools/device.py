@@ -2,7 +2,7 @@
 #   devtools/device.json (not committed) {"serial": "<adb serial, e.g. 192.168.1.20:5555>", "package": "<the app's package>"}, or NX2A_DEVICE / NX2A_PACKAGE (these win).
 #   No serial: the only connected device. No package: the profile's package for NX2A_GAME (a title ID); with none of these the tools stop.
 # From Python: from device import ADB, PKG, FILES (ADB = the adb command with -s). From a shell script: eval "$(python devtools/device.py --sh)" sets ADB, SERIAL, PKG, F.
-import json, os, sys
+import json, os, re, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -31,7 +31,9 @@ PKG = _package(_c)
 FILES = f'/sdcard/Android/data/{PKG}/files'   # the app's files folder: log.txt, env.txt, ctl.txt, the data pack
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--sh']:
+    if sys.argv[1:] in (['--sh'], ['--benchmark-sh']):
+        if sys.argv[1] == '--benchmark-sh' and not re.fullmatch(r'org\.nx2a\.bench\.[a-z][a-z0-9]{7,31}\.t[0-9a-f]{16}', PKG):
+            sys.exit('devtools: choose a dedicated org.nx2a.bench package before sending automated inputs')
         q = lambda s: "'" + s.replace("'", "'\\''") + "'"
         adb = ADB_EXE.replace('\\', '/')
         print(f'ADB={q(adb + (" -s " + SERIAL if SERIAL else ""))}; SERIAL={q(SERIAL)}; PKG={q(PKG)}; F={q(FILES)}')

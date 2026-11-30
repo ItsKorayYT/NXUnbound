@@ -285,7 +285,7 @@ int main(void) {
         policy = policy.replace('__attribute__((weak)) int dm_fps_ceiling(void) { return 0; }',
                                 'int dm_fps_ceiling(void) { return PROFILE_CEILING; }')
         fixture = (ROOT/'tests/game_mode_hint_fixture.c').read_text(encoding='utf-8')
-        code = policy + '\n' + function(source, 'hint_report') + '\n' + function(source, 'dm_perf_frame')
+        code = policy + '\n' + '\n'.join(function(source, name) for name in ('adpf_target_pct', 'hint_report', 'dm_perf_frame'))
         code = csrc.PACING_INCLUDE + code
         for ceiling in (0, 30):
             with self.subTest(ceiling=ceiling):

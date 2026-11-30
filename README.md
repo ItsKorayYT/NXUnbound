@@ -98,9 +98,11 @@ Measured on physical non-root stock ARM Mali hardware (**MediaTek Dimensity 9500
 
 The **Recommended Configuration** panel uses the selected Android device and game profile. Choose **Recommended**, **Performance**, or **Battery Saver** for automatic settings. **Apply Recommended Settings** copies the preview into the advanced controls. Editing a runtime control switches to **Custom**. Settings in a new data pack apply on first install. Android retains your existing in-game preferences when you update a port.
 
+Generated Android apps use the game's launcher artwork from your dump when available. Android updates retain existing saves when the package ID and signing key match. Back up your signing key and export important saves with **Save Manager**. Use a different package ID to try a build signed with a different key alongside your existing installation.
+
 Click a title in **Game Library** to see NXUnbound results, inherited upstream tests and known issues. You can export the public compatibility evidence as JSON or Markdown.
 
-Use **Check for Updates** after entering the official GitHub repository in **Setup & Tools**. Choose Stable or Prerelease, read the release notes, and download the SHA-256-verified archive. Extract it into a new folder and open NXUnbound there. The desktop user-data folder and Android saves stay in place.
+**Check for Updates** uses the official `ItsKorayYT/NXUnbound` repository. Choose Stable or Prerelease in **Setup & Tools**, read the release notes, and download the SHA-256-verified archive. Extract it into a new folder and open NXUnbound there. The desktop user-data folder and Android saves stay in place.
 
 ### Key Everyday Options
 - **Touch-first games (`--touch`):** Starts with the on-screen gamepad hidden; toggle it back anytime in the pause menu.

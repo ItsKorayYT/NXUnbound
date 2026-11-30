@@ -17,17 +17,18 @@ Use PowerShell 7. The runtime build uses Python 3, NDK r27c Clang and `glslc`, a
 Run from the development checkout. Set `$sourceApk` to your generated APK and `$data` to its generated external data directory containing `RomFS`, `shaders.dmsv`, `mods`, and the shared fonts. Set `$out` and `$base` to local git-ignored output directories (default: `build/mali-dev`). The default signing key is `<Output>/development-signing-key.json` (git-ignored). Back up that local key outside the repository and use it for both builds.
 
 ```powershell
+$session = "b" + [guid]::NewGuid().ToString("N").Substring(0, 15)
 ./devtools/mali-device.ps1 Build -TitleId <16-hex-title-id> -Output $out
-./devtools/mali-device.ps1 Pack -TitleId <16-hex-title-id> -Output $out -AssetsApk $sourceApk
+./devtools/mali-device.ps1 Pack -BenchmarkSession $session -TitleId <16-hex-title-id> -Output $out -AssetsApk $sourceApk
 ```
 
 For a fresh baseline build, check out `mali-upstream-baseline` in a separate worktree and run its `build.py --game <16-hex-title-id> --lib --ndk $ndk --out $baselineRuntime`. Set `$ndk` to the NDK directory and `$baselineRuntime` to a local output directory. Use the development checkout to package the result with the same APK assets and signer.
 
 ```powershell
-./devtools/mali-device.ps1 Pack -TitleId <16-hex-title-id> -Output $base -AssetsApk $sourceApk -Runtime "$baselineRuntime/libdmhost.so"
+./devtools/mali-device.ps1 Pack -BenchmarkSession $session -TitleId <16-hex-title-id> -Output $base -AssetsApk $sourceApk -Runtime "$baselineRuntime/libdmhost.so"
 ```
 
-The package contains the selected runtime and the original APK's `assets/` entries, including its input overlay and UI font. The rewritten guest modules and fixups reside in the external `mods` directory and must be staged along with RomFS and shaders. Each APK uses `org.nx2a.mali.t<title-id>`, a separate local signing key, and a recognizable development launcher label. `Install` checks the APK manifest's actual root package attribute before passing the file to ADB. `-ValidationLayer` on `Pack` accepts a local arm64 Khronos layer. Enable it with `DM_VK_VALIDATE=1` in the development configuration. No layer was available for the completed offline runs.
+The package contains the selected runtime and the original APK's assets, including its input overlay, UI font, and game launcher icon when present. The rewritten guest modules and fixups reside in the external `mods` directory and must be staged along with RomFS and shaders. Each APK uses `org.nx2a.bench.<session>.t<title-id>`, a separate local signing key, and a recognizable development launcher label. Use a fresh session ID for each group of benchmark runs and use that ID for all builds in the group. Install and automated input target the reserved benchmark namespace. `Install` checks the APK manifest's actual root package attribute before passing the file to ADB. `-ValidationLayer` on `Pack` accepts a local arm64 Khronos layer. Enable it with `DM_VK_VALIDATE=1` in the development configuration. No layer was available for the completed offline runs.
 
 ## Device runs and rollback
 
@@ -35,11 +36,11 @@ Omit `-Serial` when only one matching device is connected (or when a single devi
 
 ```powershell
 ./devtools/mali-device.ps1 Device -Serial $serial
-./devtools/mali-device.ps1 Install -TitleId <16-hex-title-id> -Serial $serial -Output $base
-./devtools/mali-device.ps1 Stage -TitleId <16-hex-title-id> -Serial $serial -Data $data
-./devtools/mali-device.ps1 Config -TitleId <16-hex-title-id> -Serial $serial -Stock -Output $base
-./devtools/mali-device.ps1 Launch -TitleId <16-hex-title-id> -Serial $serial
-./devtools/mali-device.ps1 Capture -TitleId <16-hex-title-id> -Serial $serial -Output $base
+./devtools/mali-device.ps1 Install -BenchmarkSession $session -TitleId <16-hex-title-id> -Serial $serial -Output $base
+./devtools/mali-device.ps1 Stage -BenchmarkSession $session -TitleId <16-hex-title-id> -Serial $serial -Data $data
+./devtools/mali-device.ps1 Config -BenchmarkSession $session -TitleId <16-hex-title-id> -Serial $serial -Stock -Output $base
+./devtools/mali-device.ps1 Launch -BenchmarkSession $session -TitleId <16-hex-title-id> -Serial $serial
+./devtools/mali-device.ps1 Capture -BenchmarkSession $session -TitleId <16-hex-title-id> -Serial $serial -Output $base
 ```
 
 `Stage` uses `adb push --sync` to populate the isolated app's external files. `Config -Stock` prepares a fresh English configuration with the staged fonts, the system Vulkan driver, default frame pacing and disabled two-stage replay. `Config -ConfigFile` atomically replaces that isolated config with a local file for A/B tests. The original APK remains independently launchable. Before testing, the installed original APK was backed up and verified by SHA-256 against the local source APK alongside external config, settings, and runtime logs. The external `saves` directory contained zero files at backup time. The runtime normally saves to the package's private internal directory, so use the original app's built-in save export if a separate archive of that data is needed. Keep the original package installed.
@@ -155,7 +156,7 @@ The Android library compiled 198 sources with zero failures. The 72 Vulkan backe
 
 ### Checkpoint preservation and target environment
 
-The Phase 1 playable baseline was tested prior to Phase 2 optimization on an ARM **Mali-G1-Ultra MC12** Android 16 (SDK 36, Dimensity 9500) test device running stock ARM Vulkan driver `54.1.0` (`0xd801000`, non-root, no PanVK), in an isolated development package (`org.nx2a.mali.t<title-id>`).
+The Phase 1 playable baseline was tested prior to Phase 2 optimization on an ARM **Mali-G1-Ultra MC12** Android 16 (SDK 36, Dimensity 9500) test device running stock ARM Vulkan driver `54.1.0` (`0xd801000`, non-root, no PanVK), in an isolated development package (`org.nx2a.bench.<session>.t<title-id>`).
 
 ### Profiling instrumentation and hardware capability audit
 

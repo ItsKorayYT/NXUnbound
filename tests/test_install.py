@@ -219,16 +219,36 @@ class RomfsAt(unittest.TestCase):
         dev = self.run_on(Device({f'{old}/{r}': n for r, n in ROM.items()}, text=env, access='allow'), romfs_at='no-sd')
         self.assertEqual(dev.remote_sizes(old), ROM); self.assertEqual(install.device_romfs(dev.text[f'{FILES}/env.txt']), old); self.assertEqual(dev.step('shell', 'rm -rf'), -1)
 
-    def test_sd_replace_signer(self):   # --replace-signer uninstalls first, and Android deletes the card folder with the app: it is listed again and pushed
-        sd = '/storage/ABCD-1234/Android/data/org.nx2a.test/files/RomFS'
-        class Uninstalls(Device):
-            def install(self, apk, package, replace_signer=False):
-                if replace_signer: self.fs = {k: v for k, v in self.fs.items() if not k.startswith(('/storage/ABCD-1234/Android/data/org.nx2a.test/', FILES + '/'))}
-                super().install(apk, package, replace_signer)
-        first = self.run_on(Device(access='allow'), romfs_at='sd')
-        for kw in (dict(romfs_at='sd'), {}):   # the card already holds the RomFS: nothing to push before the install
-            dev = self.run_on(Uninstalls(dict(first.fs), text=dict(first.text), access='allow'), replace_signer=True, **kw)
-            self.assertEqual(dev.remote_sizes(sd), ROM, kw); self.assertEqual(install.device_romfs(dev.text[f'{FILES}/env.txt']), sd)
+    def test_signer_replacement_is_refused_before_device_changes(self):
+        device = Device({f'{FILES}/saves/export/file0': 42}, installed=True)
+        with self.assertRaisesRegex(BuildError, 'Save protection'):
+            self.run_on(device, replace_signer=True)
+        self.assertEqual(device.ops, [])
+
+    def test_signer_mismatch_never_uninstalls(self):
+        class SignerMismatch(Device):
+            def run(self, *args, **kwargs):
+                self.ops.append(args)
+                raise AdbError('INSTALL_FAILED_UPDATE_INCOMPATIBLE')
+
+        device = SignerMismatch()
+        with self.assertRaisesRegex(AdbError, 'original signing key'):
+            Adb.install(device, self.apk, PKG)
+        self.assertEqual(device.ops, [('install', '-r', self.apk)])
+
+    def test_pack_cannot_stage_save_requests_or_override_save_root(self):
+        device = Device(installed=True)
+        save = self.data / 'saves' / 'import.txt'
+        save.parent.mkdir()
+        save.write_text('example', encoding='utf-8')
+        with self.assertRaisesRegex(BuildError, 'Unexpected data pack entry.*saves'):
+            self.run_on(device)
+        save.unlink()
+        save.parent.rmdir()
+        (self.data / 'env.txt').write_text('DM_SAVE=/sdcard/example\n', encoding='utf-8')
+        with self.assertRaisesRegex(BuildError, 'Save protection.*DM_SAVE'):
+            self.run_on(device)
+        self.assertEqual(device.ops, [])
 
     def test_sd_update(self):   # a new game version: the card folder is the installer's, so files of another size are pushed and those not in the pack removed
         sd = '/storage/ABCD-1234/Android/data/org.nx2a.test/files/RomFS'

@@ -7,7 +7,7 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = Path(SPECPATH).parent
-NOT_STDLIB = {'tkinter', 'turtle', 'turtledemo', 'idlelib', 'test', 'lib2to3', 'ensurepip', 'venv', 'pydoc_data', 'antigravity', 'this', '__phello__'}
+NOT_STDLIB = {'tkinter', '_tkinter', 'turtle', 'turtledemo', 'idlelib', 'test', 'lib2to3', 'ensurepip', 'venv', 'pydoc_data', 'antigravity', 'this', '__phello__'}
 hidden = collect_submodules('porter') + collect_submodules('gui')
 for m in sorted(sys.stdlib_module_names - NOT_STDLIB):
     if m.startswith('_') and m not in ('__future__',): hidden.append(m); continue
@@ -17,15 +17,20 @@ for pkg in ('capstone', 'lz4', 'PIL', 'yaml', 'fontTools', 'Crypto') + (('backpo
     d, b, h = collect_all(pkg); datas += d; binaries += b; hidden += h
 datas.append((str(ROOT / 'gui/icon.png'), 'gui'))   # the window icon
 
+excluded = sorted(NOT_STDLIB - {'test'})
+if sys.platform == 'win32':
+    # The porter reads Switch launcher JPEGs and writes PNG layers.
+    excluded += ['PIL._avif', 'PIL._imagingtk']
 a = Analysis([str(ROOT / 'packaging/nx2android.py')], pathex=[str(ROOT)], binaries=binaries, datas=datas, hiddenimports=hidden,
-             excludes=sorted(NOT_STDLIB - {'test'}), noarchive=False)
+             excludes=excluded, noarchive=False)
 if sys.platform == 'win32':
     # Resolve Microsoft's runtime through the supported system redistributable.
-    crt = re.compile(r'(?:msvcp140.*|vcruntime140.*|concrt140|vcomp140|ucrtbase|api-ms-win-crt-.*)\.dll', re.I)
+    system = re.compile(r'(?:msvcp140.*|vcruntime140.*|concrt140|vcomp140|ucrtbase|api-ms-win-.*)\.dll', re.I)
     def keep_binary(row):
         dll = Path(row[0]).name.lower()
-        return not crt.fullmatch(dll) and dll not in {'qpdf.dll', 'qtvirtualkeyboardplugin.dll'} and not dll.startswith(
-            ('qt6pdf', 'qt6webengine', 'qt6virtualkeyboard', 'qt6quick', 'qt6qml'))
+        return not system.fullmatch(dll) and dll not in {'qpdf.dll', 'qtvirtualkeyboardplugin.dll', 'opengl32sw.dll',
+                                                        'tcl86t.dll', 'tk86t.dll', '_tkinter.pyd'} and not dll.startswith(
+            ('_avif.', '_imagingtk.', 'qt6pdf', 'qt6webengine', 'qt6virtualkeyboard', 'qt6quick', 'qt6qml'))
     a.binaries = [row for row in a.binaries if keep_binary(row)]
 pyz = PYZ(a.pure)
 # u: unbuffered, so the GUI gets each progress line as it is printed; X utf8: the engine's tools write their tables with open() and no encoding
