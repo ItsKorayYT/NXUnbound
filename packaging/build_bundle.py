@@ -164,7 +164,7 @@ def main(argv=None):
         import build_bootloader
         if not build_bootloader.is_local():
             sys.exit('PyInstaller has its prebuilt bootloader, which antivirus engines flag: run python packaging/build_bootloader.py first')
-    subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--distpath', str(DIST), '--workpath', str(WORK), str(ROOT / 'packaging/nx2android.spec')], check=True)
+    subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--distpath', str(DIST), '--workpath', str(WORK), str(ROOT / 'packaging/nx2android.spec')], cwd=ROOT, check=True)
     package_frozen(ver, commit, tree, src_archive, args.from_worktree)
 
 
@@ -207,6 +207,10 @@ def package_frozen(ver, commit, tree, src_archive, from_worktree):
     copy_dependency_licenses(APP)
     (APP / 'CORRESPONDING_SOURCE.txt').write_text(corresponding_source_text(ver, commit, src_archive.name, tree if from_worktree else None), encoding='utf-8')
     verify_license_files(APP)
+    if sys.platform == 'win32':
+        # Exercise the same frozen CLI entry point the GUI uses from the staging directory.
+        subprocess.run([str(APP / 'nxunbound.exe'), '-m', 'porter', 'profiles', '--json'], cwd=DIST,
+                       stdout=subprocess.DEVNULL, check=True)
     z = DIST / f'nxunbound-{ver}-{PLATFORM}.zip'
     z.unlink(missing_ok=True)
     if sys.platform == 'darwin':
