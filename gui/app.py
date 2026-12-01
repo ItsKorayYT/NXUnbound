@@ -305,11 +305,16 @@ class PortTab(QWidget):
         self.touch.setToolTip('Start with the on-screen gamepad hidden so touches pass directly to the game; the pause menu can re-enable it.')
         self.experimental = QCheckBox('Allow experimental / unported titles')
         self.experimental.setToolTip('Enable porting titles without a verified Android profile yet (may not boot).')
+        self.perf_recorder = QCheckBox('Performance recorder')
+        self.perf_recorder.setToolTip(
+            'Enable the low-overhead rolling flight recorder (DM_VK_RECORDER=1) in env.txt.\n'
+            'Shows a compact REC badge in-game and captures frame-drop context on a background thread (zero overhead when off).'
+        )
         self.experimental.toggled.connect(lambda _: self.update_port_button())
         self.fps60.toggled.connect(self._on_manual_override)
         self.mt_replay.toggled.connect(self._on_override_check)
         self.touch.toggled.connect(self._on_manual_override)
-        for cb in (self.fps60, self.mt_replay, self.touch, self.experimental):
+        for cb in (self.fps60, self.mt_replay, self.touch, self.perf_recorder, self.experimental):
             quick_row.addWidget(cb)
         quick_row.addStretch(1)
 
@@ -764,6 +769,8 @@ class PortTab(QWidget):
                 args += ['--vulkan-driver', self.driver.text().strip()]
         if self.no_menu_button.isChecked():
             args.append('--no-menu-button')
+        if self.perf_recorder.isChecked():
+            args.append('--perf-recorder')
         if self.shared_font.text().strip():
             args += ['--shared-font', self.shared_font.text().strip()]
         if self.debug.isChecked():
@@ -1466,6 +1473,171 @@ class SavesTab(QWidget):
         call_json(self, ['saves', 'import', src, '--package', self.pkg(), '--json'], self.done('Save import'))
 
 
+# ---------------- Diagnostics Tab ----------------
+class DiagnosticsTab(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.busy = None
+        v = QVBoxLayout(self)
+        v.setContentsMargins(28, 22, 28, 22)
+        v.setSpacing(14)
+
+        v.addWidget(make_page_header(
+            'Diagnostics & Flight Recorder',
+            'Toggle the low-overhead performance flight recorder (DM_VK_RECORDER=1) and export sanitized testing logs over ADB.',
+        ))
+
+        card, lay = make_card()
+        info = QLabel(
+            f'<span style="color:{COLORS["text_secondary"]};">'
+            'When enabled, NXUnbound records a 256-frame rolling ring buffer in RAM and writes drop-context windows '
+            f'to <span style="font-family:Consolas,Menlo,monospace; color:{COLORS["accent_soft"]};">perf_recorder_summary.txt</span> '
+            f'and <span style="font-family:Consolas,Menlo,monospace; color:{COLORS["accent_soft"]};">perf_recorder.tsv</span> '
+            'on a background thread (zero gameplay overhead when off). '
+            'Exported diagnostic bundles never include saves, ROMs, keys, firmware, or device serial numbers.</span>'
+        )
+        info.setWordWrap(True)
+        info.setTextFormat(Qt.RichText)
+        lay.addWidget(info)
+
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(QLabel('Installed Game'))
+        self.app = QComboBox()
+        self.app.currentIndexChanged.connect(lambda _: self.refresh())
+        row.addWidget(self.app, 1)
+        r = QPushButton('Refresh')
+        r.clicked.connect(self.load_apps)
+        row.addWidget(r)
+        lay.addLayout(row)
+
+        self.rec_state = QLabel('Select an installed game to inspect flight recorder status.')
+        self.rec_state.setWordWrap(True)
+        self.rec_state.setTextFormat(Qt.RichText)
+        lay.addWidget(self.rec_state)
+
+        self.files_box = QPlainTextEdit()
+        self.files_box.setReadOnly(True)
+        self.files_box.setMaximumHeight(160)
+        self.files_box.setPlaceholderText('Diagnostic files on device will be listed here…')
+        lay.addWidget(self.files_box)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.b_enable = QPushButton('Enable Flight Recorder')
+        self.b_enable.setProperty('variant', 'primary')
+        self.b_enable.clicked.connect(lambda: self.toggle_recorder(True))
+        self.b_disable = QPushButton('Disable Flight Recorder')
+        self.b_disable.clicked.connect(lambda: self.toggle_recorder(False))
+        self.b_export = QPushButton('Export Diagnostics Bundle…')
+        self.b_export.setProperty('variant', 'primary')
+        self.b_export.clicked.connect(self.export_bundle)
+        for w in (self.b_enable, self.b_disable, self.b_export):
+            actions.addWidget(w)
+        actions.addStretch(1)
+        lay.addLayout(actions)
+
+        self.status = QLabel('')
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.RichText)
+        lay.addWidget(self.status)
+        v.addWidget(card, 1)
+
+        self.load_apps()
+
+    def _set_status(self, msg, kind='muted'):
+        if not msg:
+            self.status.setText('')
+            return
+        col = {'error': COLORS['error'], 'ok': COLORS['ok'], 'accent': COLORS['accent_soft']}.get(kind, COLORS['text_secondary'])
+        self.status.setText(f'<span style="color:{col}">{html.escape(msg)}</span>')
+
+    def pkg(self):
+        return self.app.currentData() or ''
+
+    def set_busy(self, msg):
+        if msg:
+            self._set_status(msg, 'accent')
+        elif self.busy:
+            self._set_status('')
+        self.busy = msg
+        for w in (self.b_enable, self.b_disable, self.b_export, self.app):
+            w.setEnabled(not msg and (w is self.app or bool(self.pkg())))
+
+    def load_apps(self):
+        def got(rows, code):
+            cur = self.pkg()
+            self.app.blockSignals(True)
+            self.app.clear()
+            for pk in rows if isinstance(rows, list) else []:
+                self.app.addItem(pk, pk)
+            if not self.app.count():
+                self.app.addItem('No ported games found on connected device', '')
+            i = self.app.findData(cur)
+            self.app.setCurrentIndex(max(i, 0))
+            self.app.blockSignals(False)
+            self.set_busy(None)
+            self.refresh()
+            if not isinstance(rows, list):
+                self._set_status((rows or {}).get('error', 'Could not query installed ports over ADB.'), 'error')
+        self.set_busy('Scanning connected Android device…')
+        call_json(self, ['saves', 'apps', '--json'], got)
+
+    def refresh(self):
+        self.files_box.clear()
+        if not self.pkg():
+            self.rec_state.setText(f'<span style="color:{COLORS["text_secondary"]};">No ported game selected.</span>')
+            return
+        def got(res, code):
+            self.set_busy(None)
+            if code or not isinstance(res, dict) or 'error' in res:
+                self._set_status((res or {}).get('error', 'Could not read diagnostics status.'), 'error')
+                return
+            on = bool(res.get('recorder_enabled'))
+            badge = f'<b style="color:{COLORS["ok"]};">ENABLED (DM_VK_RECORDER=1)</b>' if on else f'<b style="color:{COLORS["text_secondary"]};">Disabled</b>'
+            self.rec_state.setText(f'Flight Recorder for <b>{html.escape(self.pkg())}</b>: {badge}')
+            files = res.get('files') or {}
+            if files:
+                lines = [f'{name:28s} {sz:>12,} bytes' for name, sz in sorted(files.items())]
+                self.files_box.setPlainText('\n'.join(lines))
+            else:
+                self.files_box.setPlainText('No diagnostic logs on device yet. Launch the game to generate log.txt and recorder output.')
+        self.set_busy(f'Inspecting {self.pkg()}…')
+        call_json(self, ['diagnostics', 'status', '--package', self.pkg(), '--json'], got)
+
+    def toggle_recorder(self, enable):
+        if not self.pkg():
+            return
+        flag = '--on' if enable else '--off'
+        def got(res, code):
+            self.set_busy(None)
+            if code or not isinstance(res, dict) or 'error' in res:
+                self._set_status((res or {}).get('error', 'Could not update env.txt.'), 'error')
+                return
+            state = 'enabled (DM_VK_RECORDER=1)' if enable else 'disabled'
+            self._set_status(f'Flight recorder {state} for {self.pkg()}. Restart the game on your phone to apply.', 'ok')
+            self.refresh()
+        self.set_busy(f'Updating env.txt for {self.pkg()}…')
+        call_json(self, ['diagnostics', 'recorder', flag, '--package', self.pkg(), '--json'], got)
+
+    def export_bundle(self):
+        if not self.pkg():
+            return
+        d = QFileDialog.getExistingDirectory(self, 'Destination folder for diagnostics bundle')
+        if not d:
+            return
+        def got(res, code):
+            self.set_busy(None)
+            if code or not isinstance(res, dict) or 'error' in res:
+                self._set_status((res or {}).get('error', 'Diagnostic export failed.'), 'error')
+                return
+            target = res.get('zip') or res.get('folder') or d
+            pulled = res.get('pulled_files') or []
+            self._set_status(f'Exported {len(pulled)} device file(s) to {target}', 'ok')
+        self.set_busy(f'Exporting diagnostics for {self.pkg()}…')
+        call_json(self, ['diagnostics', 'export', d, '--package', self.pkg(), '--json'], got)
+
+
 # ---------------- Main Window & Sidebar Shell ----------------
 class _NavTabsProxy:
     """Thin tab-like navigation handle so callers can switch pages by index or widget."""
@@ -1541,11 +1713,13 @@ class Window(QMainWindow):
         self.setup = SetupTab(self)
         self.games = GamesTab()
         self.saves = SavesTab()
+        self.diagnostics = DiagnosticsTab()
         pages = [
             ('Port Game', self.port),
             ('Setup && Tools', self.setup),
             ('Game Library', self.games),
             ('Save Manager', self.saves),
+            ('Diagnostics', self.diagnostics),
         ]
         self._nav_buttons = []
         for idx, (label, widget) in enumerate(pages):

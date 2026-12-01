@@ -56,6 +56,8 @@ def copy_dependency_licenses(app_dir):
     prefix = Path(sys.base_prefix)
     python_version = f'{sys.version_info.major}.{sys.version_info.minor}'
     runtime_licenses = (prefix / 'LICENSE.txt', prefix / 'LICENSE',
+                        prefix / f'lib64/python{python_version}/LICENSE.txt',
+                        prefix / f'lib/python{python_version}/LICENSE.txt',
                         prefix / 'share/doc' / f'python{python_version}' / 'copyright')
     for runtime_license in runtime_licenses:
         if runtime_license.is_file():
@@ -207,9 +209,10 @@ def package_frozen(ver, commit, tree, src_archive, from_worktree):
     copy_dependency_licenses(APP)
     (APP / 'CORRESPONDING_SOURCE.txt').write_text(corresponding_source_text(ver, commit, src_archive.name, tree if from_worktree else None), encoding='utf-8')
     verify_license_files(APP)
-    if sys.platform == 'win32':
+    exe_name = 'nxunbound.exe' if sys.platform == 'win32' else 'nxunbound'
+    if (APP / exe_name).is_file():
         # Exercise the same frozen CLI entry point the GUI uses from the staging directory.
-        subprocess.run([str(APP / 'nxunbound.exe'), '-m', 'porter', 'profiles', '--json'], cwd=DIST,
+        subprocess.run([str(APP / exe_name), '-m', 'porter', 'profiles', '--json'], cwd=DIST,
                        stdout=subprocess.DEVNULL, check=True)
     z = DIST / f'nxunbound-{ver}-{PLATFORM}.zip'
     z.unlink(missing_ok=True)

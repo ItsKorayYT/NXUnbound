@@ -68,6 +68,7 @@ class Options:
     shared_font: Path = None           # a TrueType font packed as the system's shared fonts, instead of the device's Roboto (DM_SHARED_FONT, dm/host/hle_sdk16.c)
     firmware: Path = None              # the player's system content files (.nca), for the profile's sysdata titles (extract_sysdata; DM_SYSDATA, dm/host/hle_fs.c)
     mt_replay: bool = False            # multithread replay: DM_VK_MT_REPLAY=1 in env.txt (dm/android/gfx_vk_dq.c), after the profile's env rows
+    perf_recorder: bool = False        # rolling performance flight recorder: DM_VK_RECORDER=1 in env.txt (zero cost when off)
     touch: bool = False                # a game played by touch: the on-screen gamepad starts hidden (TOUCH_SETTINGS), so it takes none of the game's touches
     no_menu_button: bool = False       # no on-screen menu button: DM_MENU_BUTTON=0 in env.txt (dm/android/front_android.c g_menu_btn); Back opens the menu (issue #397)
     native_keyboard: bool = False      # optional Unicode Android IME (requires SDK/JDK)
@@ -1150,6 +1151,7 @@ class Port:
                ['DM_VK_MT_REPLAY=0'] if getattr(self, 'prefer_sync_replay', False)
                and 'DM_VK_MT_REPLAY=1' in self.ap.env else [])
             + (['DM_MENU_BUTTON=0'] if self.o.no_menu_button else [])
+            + (['DM_VK_RECORDER=1'] if self.o.perf_recorder else [])
             + ([f'DM_VK_DRIVER={driver_lib_name(self.o.vulkan_driver)}'] if self.o.vulkan_driver else [])
         )
         man = datapack.build(dst, profile=self.ap, version=self.pkg_ver, display=self.display, patched=self.patched, romfs=romfs, shaders=self.dmsv,

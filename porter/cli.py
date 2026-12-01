@@ -35,6 +35,8 @@ def _parser():
     po.add_argument('--mt-replay', action='store_true',
                     help='multithread replay: the game\'s Vulkan commands are recorded on a thread of their own (DM_VK_MT_REPLAY=1 in env.txt), for a game whose replay '
                          'thread holds its frame rate back; it needs a port again (or env.txt edited) to turn off')
+    po.add_argument('--perf-recorder', action='store_true',
+                    help='enable the low-overhead rolling performance flight recorder (DM_VK_RECORDER=1 in env.txt) to capture frame-drop context for diagnostics')
     po.add_argument('--vulkan-driver', default=None, metavar='FILE',
                     help='an arm64 Vulkan driver library (.so, such as Mesa\'s Turnip for Adreno) to pack in the APK and use instead of the device\'s own driver '
                          '(DM_VK_DRIVER in env.txt); the app falls back to the device\'s driver when the library does not load. A library not named lib*.so '
@@ -126,6 +128,21 @@ def _parser():
     upc.add_argument('--repo', default=''); upc.add_argument('--channel', default=''); upc.add_argument('--json', action='store_true')
     upd = ups.add_parser('download', help='download a verified release archive to a destination folder')
     upd.add_argument('url'); upd.add_argument('dest'); upd.add_argument('--sha256', required=True); upd.add_argument('--json', action='store_true')
+
+    dg = sub.add_parser('diagnostics', help='toggle the rolling performance flight recorder (DM_VK_RECORDER=1) and export sanitized diagnostic bundles over ADB')
+    dgs = dg.add_subparsers(dest='diag_cmd', required=True)
+    d_st = dgs.add_parser('status', help='check whether DM_VK_RECORDER=1 is enabled and list available diagnostic logs on the device')
+    d_rec = dgs.add_parser('recorder', help='enable or disable DM_VK_RECORDER=1 in the installed game\'s env.txt without rebuilding')
+    d_rg = d_rec.add_mutually_exclusive_group(required=True)
+    d_rg.add_argument('--on', action='store_true', help='enable DM_VK_RECORDER=1')
+    d_rg.add_argument('--off', action='store_true', help='disable DM_VK_RECORDER')
+    d_ex = dgs.add_parser('export', help='pull sanitized device info, perf_recorder logs, log.txt, and env.txt into a shareable bundle (no saves or serials)')
+    d_ex.add_argument('dest', nargs='?', default='.', help='destination folder for the diagnostic bundle (default: current directory)')
+    d_ex.add_argument('--no-zip', action='store_true', help='skip creating a .zip archive alongside the bundle folder')
+    for x in (d_st, d_rec, d_ex):
+        x.add_argument('--package', default='', help='installed Android package name (default: the only ported game installed)')
+        x.add_argument('--device', default='', help='adb serial (default: configured or only connected device)')
+        x.add_argument('--json', action='store_true')
     return ap
 
 
@@ -415,6 +432,40 @@ def cmd_update(a):
     return 0
 
 
+def cmd_diagnostics(a):
+    import contextlib
+    from porter import config, diagnostics, saves, toolchain
+    from porter.upstream import BuildError
+    try:
+        with contextlib.redirect_stdout(sys.stderr if a.json else sys.stdout):
+            cfg = config.load()
+            adb = saves.connect(toolchain.find_adb(cfg), a.device or cfg.get('device'))
+            pkg = saves.pick_app(adb, a.package)
+            if a.diag_cmd == 'status':
+                out = diagnostics.get_status(adb, pkg)
+            elif a.diag_cmd == 'recorder':
+                out = diagnostics.set_recorder(adb, pkg, enabled=bool(a.on))
+            else:
+                out = diagnostics.export_bundle(adb, pkg, Path(a.dest), as_zip=not a.no_zip)
+    except BuildError as e:
+        if a.json:
+            _print_json({'error': str(e)})
+        else:
+            print(e, file=sys.stderr)
+        return 1
+    if a.json:
+        _print_json(out)
+    elif a.diag_cmd == 'status':
+        state = 'ENABLED (DM_VK_RECORDER=1)' if out['recorder_enabled'] else 'disabled'
+        print(f'{out["package"]}: flight recorder {state}')
+        if out['files']:
+            for name, sz in sorted(out['files'].items()):
+                print(f'  {name:28} {sz:,} bytes')
+        else:
+            print('  (no diagnostic files on device yet)')
+    return 0
+
+
 def main(argv):
     if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')   # game names and progress bars on a Windows console
     a = _parser().parse_args(argv)
@@ -423,4 +474,5 @@ def main(argv):
         'install': cmd_install, 'devices': cmd_devices, 'tools': cmd_tools, 'config': cmd_config,
         'saves': cmd_saves, 'driver': cmd_driver, 'host': cmd_driver,
         'deviceinfo': cmd_deviceinfo, 'recommend': cmd_recommend, 'compat': cmd_compat, 'update': cmd_update,
+        'diagnostics': cmd_diagnostics,
     }[a.cmd](a)

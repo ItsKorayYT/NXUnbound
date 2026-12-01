@@ -83,7 +83,7 @@ def classify_gpu(renderer, soc=''):
             tier = 'mali_flagship'
         elif any(k in fl for k in ('g715', 'g710', 'g615', 'g610', 'g510', 'g78', 'g77', 'g68')):
             tier = 'mali_mid'
-        elif any(k in fl for k in ('g57', 'g52', 'g76', 'g72', 't8', 't7')):
+        elif any(k in fl for k in ('g57', 'g52', 'g51', 'g31', 'g76', 'g72', 'g71', 'g310', 't8', 't7')):
             tier = 'mali_legacy'
         else:
             tier = 'unknown'
