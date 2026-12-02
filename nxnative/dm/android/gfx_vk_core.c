@@ -368,8 +368,11 @@ void vk_init(void) {
     fdv.pNext = V.has_xfb ? (void *)&fxf : (void *)&fu8;
     t->pNext = V.has_divisor ? (VkBaseOutStructure *)&fdv : V.has_xfb ? (VkBaseOutStructure *)&fxf : (VkBaseOutStructure *)&fu8;
     VkPhysicalDeviceFeatures2 enf = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, ff.pNext, en};
+    // Default to single queue (DM_VK_PRESENT_QUEUE=0): on Mali CSF (e.g. Mali-G1 Ultra, Vulkan 54.1.0),
+    // two equal-priority VkQueues create two competing CSGs, adding ~1.3-1.9 ms GPU busy overhead and
+    // launch delay on heavy multi-pass scenes. Opt-in via DM_VK_PRESENT_QUEUE=1 for A/B testing.
     int want_pq = 0;
-    { const char *e = getenv("DM_VK_PRESENT_QUEUE"); want_pq = (e && *e) ? (atoi(e) != 0) : (V.props.vendorID == 0x13b5); }
+    { const char *e = getenv("DM_VK_PRESENT_QUEUE"); want_pq = (e && *e) ? (atoi(e) != 0) : 0; }
     int use_pq = want_pq && V.has_timeline && qp[V.qf].queueCount >= 2;
     float prios[2] = {1.0f, 1.0f};
     VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, V.qf, use_pq ? 2u : 1u, prios};

@@ -442,7 +442,7 @@ static void thermal_poll_async(void) {
 }
 static int adpf_target_pct(int64_t now) {
     static unsigned chk; static int mode = -2;   // -1 = auto, 50..100 = fixed pct
-    static int active; static int64_t changed;
+    static int active, heavy; static int64_t changed, heavy_changed;
     if (mode == -2 || ++chk % 60 == 0) {
         const char *e = getenv("DM_ADPF_TARGET_PCT");
         if (e && *e) {
@@ -454,7 +454,7 @@ static int adpf_target_pct(int64_t now) {
     }
     if (mode > 0) return mode;
     int th = atomic_load_explicit(&g_thermal_status, memory_order_relaxed);
-    if (th >= 2) { active = 0; return 100; }
+    if (th >= 2) { active = 0; heavy = 0; return 100; }
     int64_t rmean = __atomic_load_n(&g_replay_mean, __ATOMIC_RELAXED);
     int late = shown_late();
     if (!active) {
@@ -462,10 +462,21 @@ static int adpf_target_pct(int64_t now) {
             active = 1; changed = now;
         }
     } else if (now - changed > 20000000000ll && g_gpu_mean > 0 && g_gpu_mean < 4000000ll && rmean < 2000000ll && late <= 0) {
-        active = 0; changed = now;
+        active = 0; heavy = 0; changed = now;
     }
     if (!active) return 100;
-    return th == 1 ? 85 : 72;
+    if (th == 1) { heavy = 0; return 85; }
+    // Thermally-guarded heavy-load tier (thermal == 0): when GPU work approaches the 60 fps budget
+    // or frames are missing VSync, a 72% target (~12 ms) lets MediaTek PowerHAL/GED settle at a
+    // mid-range OPP with 500 MHz big cores; tightening to 52% (~8.7 ms) sustains locked 60 fps.
+    if (!heavy) {
+        if (g_gpu_mean > 9500000ll || late >= 2) {
+            heavy = 1; heavy_changed = now;
+        }
+    } else if (now - heavy_changed > 10000000000ll && g_gpu_mean > 0 && g_gpu_mean < 7500000ll && late <= 0) {
+        heavy = 0; heavy_changed = now;
+    }
+    return heavy ? 52 : 72;
 }
 static void hint_report(int64_t w, int64_t pq, int64_t pace, int64_t now, int64_t real_period, int64_t target) {
     static int gpu_pct = -1, gpu_scale = -1, adpf_boost = -1;
