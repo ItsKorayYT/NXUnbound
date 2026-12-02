@@ -135,7 +135,7 @@ static size_t cb_calls, cb_bytes;
 static void clean_cb(const void *p, size_t n) { (void)p; cb_calls++; cb_bytes += n; }
 int main(void) {
     struct sigaction sa = {0}; sa.sa_sigaction = segv; sa.sa_flags = SA_SIGINFO;
-    assert(sigaction(SIGSEGV, &sa, NULL) == 0);
+    assert(sigaction(SIGSEGV, &sa, NULL) == 0 && sigaction(SIGBUS, &sa, NULL) == 0);
     size_t pg = (size_t)sysconf(_SC_PAGESIZE), blk = 262144, len = 4 * blk;
     uint8_t *mem = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     assert(mem != MAP_FAILED);

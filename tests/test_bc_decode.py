@@ -38,7 +38,12 @@ class BCDecode(unittest.TestCase):
                         *getattr(cls, 'compiler_flags', []), '-I', str(TEX), str(TEX / 'nvn_bc.c'), str(TEX / 'nvn_deswizzle.c'),
                         str(TEX / '../nvn/nvn_tex.c'), str(ROOT / 'tests/bc_layout_fixture.c'), str(wrapper),
                         '-o', str(lib)], check=True, capture_output=True)
-        cls.lib = C.CDLL(str(lib))
+        if os.name == 'nt':
+            cc_dir = str(Path(shutil.which('cc')).resolve().parent)
+            with os.add_dll_directory(cc_dir):
+                cls.lib = C.CDLL(str(lib), winmode=0)
+        else:
+            cls.lib = C.CDLL(str(lib))
         cls.decode = cls.lib.nvn_bc_decode
         cls.decode.argtypes = [C.c_int, C.c_uint, C.c_uint, C.c_uint, C.c_void_p,
                               C.c_size_t, C.c_size_t, C.c_size_t, C.c_void_p,
