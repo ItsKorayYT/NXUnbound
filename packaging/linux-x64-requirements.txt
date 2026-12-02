@@ -1,0 +1,15 @@
+# Linux x64 public beta build environment, CPython 3.12.14 x86_64.
+altgraph==0.17.5
+backports.zstd==1.8.1
+capstone==5.0.9
+fonttools==4.69.1
+lz4==4.4.5
+packaging==26.4
+pillow==13.0.0
+pycryptodome==4.6.0
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+PySide6-Essentials==6.12.0
+PyYAML==6.0.4
+setuptools==84.2.1
+shiboken6==6.12.0

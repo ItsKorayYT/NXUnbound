@@ -94,6 +94,32 @@ class LicensingAndPackaging(unittest.TestCase):
         self.assertIn('nxunbound-v0.5.0-rc1-source.tar.gz', notice)
         deps = m.python_deps_manifest()
         self.assertTrue(re.search(r'^[\w.-]+==\S+$', deps, re.M), 'expected package==version lines')
+        dep_lines = [ln for ln in deps.splitlines() if ln.strip()]
+        self.assertEqual(len(dep_lines), len(set(dep_lines)), 'python_deps_manifest must not emit duplicate lines')
+
+    def test_windows_and_linux_third_party_source_tooling_present(self):
+        import json
+        for rel in (
+            'packaging/windows-x64-requirements.txt',
+            'packaging/windows-native-sources.json',
+            'packaging/collect_windows_sources.py',
+            'packaging/WINDOWS_NATIVE_NOTICES.txt',
+            'packaging/QT_WINDOWS_NOTICES.txt',
+            'packaging/linux-x64-requirements.txt',
+            'packaging/linux-native-sources.json',
+            'packaging/collect_linux_sources.py',
+            'packaging/LINUX_NATIVE_NOTICES.txt',
+            'packaging/QT_LINUX_NOTICES.txt',
+            'packaging/APPIMAGE_RUNTIME_LICENSE.txt',
+            'packaging/Qt-LGPL-3.0.txt',
+        ):
+            self.assertTrue((ROOT / rel).is_file(), f'missing platform packaging/licensing file: {rel}')
+        for lock_rel in ('packaging/windows-native-sources.json', 'packaging/linux-native-sources.json'):
+            rows = json.loads((ROOT / lock_rel).read_text(encoding='utf-8'))
+            self.assertTrue(rows, f'empty native lock: {lock_rel}')
+            for row in rows:
+                self.assertRegex(row['sha256'], r'^[0-9a-f]{64}$')
+                self.assertTrue(row['url'].startswith('https://'))
 
 
 if __name__ == '__main__':

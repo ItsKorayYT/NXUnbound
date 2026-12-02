@@ -20,20 +20,42 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # the tags: git describe names the bundle
+      - name: Install pinned Linux x64 Python runtime
+        if: matrix.cpu == 'x64'
+        run: |
+          name='cpython-3.12.14+20260825-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz'
+          archive="$RUNNER_TEMP/$name"
+          target="$RUNNER_TEMP/nxunbound-cpython"
+          mkdir -p "$target"
+          curl -fsSL "https://github.com/astral-sh/python-build-standalone/releases/download/20260825/cpython-3.12.14%2B20260825-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz" -o "$archive"
+          echo "7ce4a71285d913955a76053cc7605ea96da8ecada54dba9cf395245961816421  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$target"
+          echo "$target/python/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-python@v7
+        if: matrix.cpu != 'x64'
         with:
-          python-version: '3.14'   # the Python the Windows zips ship with too
-      - run: python -m pip install -r requirements.txt pyinstaller
-      - run: python -m unittest discover tests
-      - run: python packaging/build_bundle.py
-      - run: python packaging/build_appimage.py
+          python-version: '3.14'
+      - name: Install pinned x64 Python dependencies
+        if: matrix.cpu == 'x64'
+        run: python3 -m pip install -r packaging/linux-x64-requirements.txt
+      - name: Install arm64 Python dependencies
+        if: matrix.cpu != 'x64'
+        run: python -m pip install -r requirements.txt pyinstaller
+      - run: python3 -m unittest discover tests
+      - run: python3 packaging/build_bundle.py
+      - run: python3 packaging/build_appimage.py
+      - name: Package Linux x64 third-party sources
+        if: matrix.cpu == 'x64'
+        run: |
+          version=$(python3 -c 'from porter import __version__; print(__version__)')
+          python3 packaging/collect_linux_sources.py "dist/nxunbound-v$version-linux-x64-third-party-source.zip" --cache build/library-sources
       - name: AppImage starts mounted (as a player starts it) and keeps its engine copy from one launch to the next
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq fuse3
           export XDG_CONFIG_HOME="$RUNNER_TEMP/config"
           img=$(ls dist/nxunbound-*-linux-${{ matrix.cpu }}.AppImage)
           "./$img" -m porter profiles --json > "$RUNNER_TEMP/profiles.json"
-          python -c "import json, sys; n = len(json.load(open(sys.argv[1]))); assert n, 'no profiles'; print(n, 'profiles')" "$RUNNER_TEMP/profiles.json"
+          python3 -c "import json, sys; n = len(json.load(open(sys.argv[1]))); assert n, 'no profiles'; print(n, 'profiles')" "$RUNNER_TEMP/profiles.json"
           test -s "$XDG_CONFIG_HOME/nx2android/engine/KEY"
           test -f "$XDG_CONFIG_HOME/nx2android/engine/nxnative/dm/android/build.py"
           touch "$XDG_CONFIG_HOME/nx2android/engine/nxnative/marker"
@@ -47,4 +69,5 @@ jobs:
             dist/nxunbound-*-linux-*.zip
             dist/nxunbound-*-linux-*.AppImage
             dist/nxunbound-*-linux-*-deps.txt
+            dist/nxunbound-*-linux-*-third-party-source.zip
             dist/nxunbound-*-source.tar.gz

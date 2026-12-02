@@ -53,6 +53,21 @@ def copy_dependency_licenses(app_dir):
     if sys.platform == 'win32':
         for name in ('WINDOWS_NATIVE_NOTICES.txt', 'QT_WINDOWS_NOTICES.txt'):
             shutil.copy2(ROOT / 'packaging' / name, license_dir / name)
+    elif sys.platform.startswith('linux'):
+        for name in ('LINUX_NATIVE_NOTICES.txt', 'QT_LINUX_NOTICES.txt', 'APPIMAGE_RUNTIME_LICENSE.txt'):
+            shutil.copy2(ROOT / 'packaging' / name, license_dir / name)
+    (license_dir / 'PySide6-Shiboken6-LGPL-3.0-NOTICE.txt').write_text(
+        'Qt for Python (PySide6_Essentials and shiboken6) and Qt 6\n'
+        '========================================================\n\n'
+        'This bundle uses Qt for Python (PySide6_Essentials, shiboken6) and Qt 6\n'
+        'under the GNU Lesser General Public License v3.0 only (LGPL-3.0-only).\n'
+        'See Qt-LGPL-3.0.txt in this directory for the full license text and\n'
+        'QT_WINDOWS_NOTICES.txt / QT_LINUX_NOTICES.txt for Qt third-party attributions.\n\n'
+        'You may modify or replace Qt, PySide6, and shiboken6, debug those\n'
+        'modifications, and run NXUnbound with your build from source (`python -m gui`)\n'
+        'or rebuild the portable bundle / AppImage with your modified wheels.\n',
+        encoding='utf-8',
+    )
     prefix = Path(sys.base_prefix)
     python_version = f'{sys.version_info.major}.{sys.version_info.minor}'
     runtime_licenses = (prefix / 'LICENSE.txt', prefix / 'LICENSE',
@@ -65,7 +80,12 @@ def copy_dependency_licenses(app_dir):
             break
     else:
         sys.exit('Missing CPython license in the Python installation.')
+    seen = set()
     for dist in importlib.metadata.distributions():
+        key = (dist.metadata.get('Name'), dist.version)
+        if key in seen:
+            continue
+        seen.add(key)
         for entry in dist.files or ():
             parts = entry.parts
             if '.dist-info' not in parts[0] or not (parts[1:2] == ('licenses',) or entry.name.upper().startswith(('LICENSE', 'COPYING', 'NOTICE'))):
@@ -76,11 +96,11 @@ def copy_dependency_licenses(app_dir):
 
 
 def python_deps_manifest():
-    rows = sorted(
+    rows = sorted({
         f'{d.metadata["Name"]}=={d.version}'
         for d in importlib.metadata.distributions()
         if d.metadata.get('Name')
-    )
+    })
     return '\n'.join(rows) + '\n'
 
 
@@ -104,19 +124,25 @@ def corresponding_source_text(ver, commit, source_name, tree=None):
         '  in THIRD_PARTY_NOTICES.md.\n\n'
         'Corresponding Source (GPLv3 Section 6):\n'
         f'  The NXUnbound source snapshot is {source_name}.\n'
-        '  Offer this archive and the accompanying library source alongside the binary.\n'
+        '  Offer this archive and the accompanying platform third-party source archive\n'
+        f'  (nxunbound-{ver}-windows-x64-third-party-source.zip or\n'
+        f'  nxunbound-{ver}-linux-x64-third-party-source.zip) alongside the binary.\n'
         '  You can also rebuild this exact bundle from a clean source checkout:\n'
         '    1. See the build instructions in the Corresponding Source for the pinned Python\n'
         '       runtime. Install the Python packages from BUILD_PYTHON_DEPS.txt.\n'
         '    2. On Windows: `python packaging/build_bootloader.py`\n'
         '    3. Run `python packaging/build_bundle.py`\n'
-        '    4. On Linux (optional AppImage): `python packaging/build_appimage.py`\n\n'
-        'Bundled Third-Party Python / LGPLv3 Libraries:\n'
+        '    4. On Linux (AppImage): `python packaging/build_appimage.py`\n\n'
+        'Bundled Third-Party Python / LGPLv3 / LGPLv2.1 Libraries:\n'
         '  Exact Python package versions bundled in this build are listed in\n'
         '  BUILD_PYTHON_DEPS.txt and their license texts are collected under licenses/.\n'
-        '  PySide6 and Qt use LGPL-3.0-only terms. You may modify or replace them, debug those\n'
-        '  modifications, and run NXUnbound with your build using `python -m gui` from\n'
-        '  the source archive, or rebuild the portable bundle using your modified wheels.\n'
+        '  PySide6, shiboken6, and Qt 6 use LGPL-3.0-only terms. You may modify or\n'
+        '  replace them, debug those modifications, and run NXUnbound with your build\n'
+        '  using `python -m gui` from the source archive, or rebuild the portable\n'
+        '  bundle / AppImage using your modified wheels.\n'
+        '  On Linux, the AppImage type2-runtime statically links libfuse3 (LGPL-2.1-only);\n'
+        '  you may extract the payload (`--appimage-extract`) and run it directly or\n'
+        '  repack it with a modified runtime (`appimagetool --runtime-file`).\n'
         '  The Windows build uses the system Microsoft Visual C++ v14 runtime.\n'
         '  See THIRD_PARTY_NOTICES.md for the separate library source archive.\n'
     )

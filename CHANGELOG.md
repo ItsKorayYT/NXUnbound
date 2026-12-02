@@ -5,7 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ---
 
-## [0.5.0-rc1] — Unreleased (Release Preparation)
+## [0.5.0-rc1] — 2026-12-02
+
+### Mali CSF 60 FPS Tuning, Diagnostics & Release Packaging
+- **Mali CSF single-queue default & adaptive ADPF heavy-load tier (`6e0bb95`, tag `mali-csf-60fps-checkpoint`):** Changed `DM_VK_PRESENT_QUEUE` default to `0` to avoid Mali CSF dual-CSG queue contention and added a thermally-guarded `52%` ADPF target tier under heavy GPU load (`thermal == 0`, `72%` moderate, `100%` idle). On Dimensity 9500 / ARM Mali-G1-Ultra MC12 (`54.1.0`, Android 16, 1080p docked *Kirby's Return to Dream Land Deluxe* `1.0.0`), Planet Popstar World Map rose from **48.3 → 57.6–58.6 FPS sustained (59.89 FPS controlled)** with p95 cut **35.4 → 19.1 ms**, Cookie Country Hub held **60.0 FPS**, and Stage 1-1 dropped frames fell **52%** (**123 → 59**, **0 `GPU_BUSY` / 0 `PRESENT_STALL`**, **59.98 FPS**) at Thermal Status 0.
+- **Flight recorder controls & diagnostic export (`b194ec5`):** Added GUI and CLI (`porter diagnostics recorder` / `porter diagnostics export`) controls to toggle `DM_VK_RECORDER=1` on installed apps without touching saves and export sanitized diagnostic archives with no keys, saves, or device serials. Promoted `DM_VK_RECORDER` to `porter` scope in `nxnative/dm/settings.tsv`.
+- **Reproducible Windows x64 & Linux x64 release packaging:** Pinned both Windows x64 ZIP and Linux x64 AppImage builds to `python-build-standalone 20260825` (CPython `3.12.14`) and `PySide6-Essentials 6.12.0` (`glibc 2.34+` on Linux, avoiding host OS `.so` bundling), added `packaging/collect_linux_sources.py`, `packaging/linux-x64-requirements.txt`, `packaging/linux-native-sources.json`, `packaging/LINUX_NATIVE_NOTICES.txt`, `packaging/QT_LINUX_NOTICES.txt`, and `packaging/APPIMAGE_RUNTIME_LICENSE.txt`, and deduplicated `BUILD_PYTHON_DEPS.txt`.
 
 ### Brand Identity & Product Presentation
 - Established independent **NXUnbound** identity (*"Native execution. Beyond boundaries."*) with dark-first obsidian + subtle violet visual language.

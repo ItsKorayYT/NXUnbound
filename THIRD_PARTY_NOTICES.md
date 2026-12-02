@@ -76,7 +76,8 @@ Installed via `requirements.txt` (or bundled into binary releases by `packaging/
 | `pycryptodome` | AES-CTR / cryptographic primitives for user-supplied dumps | BSD-2-Clause and Public Domain | Compatible |
 | `backports.zstd` | Zstd decompression on Python < 3.14 | MIT / PSF-2.0 | Compatible |
 | `PyInstaller` | Binary bundle packaging tool (`packaging/build_bundle.py`) | GPL-2.0-or-later with Bootloader Exception | Compatible; bootloader exception allows bundling GPLv3 apps |
-| `AppImage/type2-runtime` & `appimagetool` | Linux AppImage packaging (`packaging/build_appimage.py`) | MIT | Compatible |
+| `ICU4C` (`libicudata/i18n/uc.so.73`) | Unicode library bundled by PySide6 Linux wheels (v73.2) | Unicode-DFS-2016 | Compatible; source and notice included in Linux third-party archive |
+| `AppImage/type2-runtime` (`20251108`) & `appimagetool` (`1.9.1`) | Linux AppImage runtime & packaging (`packaging/build_appimage.py`) | MIT (runtime statically links `musl` MIT, `libfuse3` LGPL-2.1-only, `squashfuse` BSD-2-Clause, `zstd` BSD-3-Clause, `zlib` Zlib, `mimalloc` MIT) | Compatible; users may extract (`--appimage-extract`) and run directly or repack with a custom `--runtime-file` per LGPL-2.1 §6 |
 
 ---
 
@@ -87,15 +88,24 @@ The repository and binary releases **never** ship these components. Users option
 * **Android NDK** (`r27c`) and **Android Platform-Tools** (`adb`) — Google Android SDK License (`https://developer.android.com/studio/terms`)
 * **.NET SDK** (`10.0`) — Microsoft .NET MIT / third-party notices (`https://github.com/dotnet/core/blob/main/license-information-windows.txt`)
 * **Microsoft Visual C++ v14 runtime** — The Windows build uses the system-installed x64 runtime. Microsoft distributes the runtime separately. [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
+* **Linux Host Desktop Libraries** — The Linux x64 AppImage uses the target distribution's core system and display libraries (glibc 2.34+, libstdc++, X11/Wayland, OpenGL/EGL, GLib, DBus, FreeType, Fontconfig) rather than bundling host OS RPM/DEB packages.
 * **FPSLocker-Warehouse** (`masagrator/FPSLocker-Warehouse`) — Optional user-initiated runtime download (`porter port --fps60`); no repository license; never committed to this repository or bundles.
 * **User game files, `prod.keys`, and console firmware** — Never included, downloaded, or redistributed by this project.
 
 ---
 
-## 7. GPLv3 Corresponding Source Offer
+## 7. GPLv3 & LGPL Corresponding Source Offer
 
-Offer the exact `nxunbound-<version>-source.tar.gz` and `nxunbound-<version>-windows-x64-third-party-source.zip` beside the Windows binary on the same release page, free of charge. The first archive contains the source from the binary's Git commit and its build scripts. The second contains pinned source releases for CPython, Qt, PySide6, Shiboken, the PyInstaller bootloader, and other Python packages. It also contains the tagged Python build recipes and sources for the native libraries linked into CPython and Pillow. The Windows build inputs are listed in `packaging/windows-x64-requirements.txt` and `packaging/windows-native-sources.json`. `packaging/collect_windows_sources.py` assembles the library archive with source URLs and digests. [GNU GPL FAQ](https://www.gnu.org/licenses/gpl-faq.html) · [Qt open source obligations](https://www.qt.io/development/open-source-lgpl-obligations)
+Offer the exact `nxunbound-<version>-source.tar.gz` alongside `nxunbound-<version>-windows-x64-third-party-source.zip` (for Windows x64) and `nxunbound-<version>-linux-x64-third-party-source.zip` (for Linux x64) on the same release page, free of charge:
 
-The binary contains GPLv3, LGPLv3, upstream MIT, and individual dependency notices plus `CORRESPONDING_SOURCE.txt`. You can use a modified Qt/PySide6 build by installing the modified wheels in a Python environment and running `python -m gui` from the source directory. For a new frozen bundle, build PyInstaller's launcher and run `packaging/build_bundle.py` with that same environment. You may reverse engineer the combined executable to debug your modifications to the LGPL libraries.
+- **`nxunbound-<version>-source.tar.gz`:** Exact Git source snapshot from the binary's release commit and its build scripts.
+- **`nxunbound-<version>-windows-x64-third-party-source.zip`:** Pinned source releases for CPython 3.12.14, Qt 6.12.0, PySide6/Shiboken6 6.12.0, PyInstaller 6.22.3, all pinned Python packages (`packaging/windows-x64-requirements.txt`), `python-build-standalone 20260825`, and all native libraries linked into Windows CPython and Pillow (`packaging/windows-native-sources.json`), assembled by `packaging/collect_windows_sources.py` with verified URLs and SHA-256 digests.
+- **`nxunbound-<version>-linux-x64-third-party-source.zip`:** Pinned source releases for CPython 3.12.14, Qt 6.12.0, PySide6/Shiboken6 6.12.0, PyInstaller 6.22.3, all pinned Python packages (`packaging/linux-x64-requirements.txt`), `python-build-standalone 20260825`, all Linux CPython and Pillow `pillow.libs` native libraries, Qt-bundled ICU 73.2, and `AppImage/type2-runtime 20251108` with its statically linked libraries (`libfuse3` 3.15.0, `squashfuse` 0.5.2, `musl` 1.2.5, `mimalloc` 2.1.7, `zstd` 1.5.7, `zlib` 1.3.2) (`packaging/linux-native-sources.json`), assembled by `packaging/collect_linux_sources.py` with verified URLs and SHA-256 digests.
 
-The Windows bundle contains separate attribution and license texts for the packaged Qt modules and native runtime libraries under `licenses/`. To run the upstream Pillow Windows build recipe from its source archive, place `pillow-winbuild-versions.json` at `.github/dependencies.json` in the extracted Pillow source.
+[GNU GPL FAQ](https://www.gnu.org/licenses/gpl-faq.html) · [Qt open source obligations](https://www.qt.io/development/open-source-lgpl-obligations)
+
+Each binary bundle contains `LICENSE` (GPL-3.0-only), `UPSTREAM_MIT_LICENSE`, `THIRD_PARTY_NOTICES.md`, `CORRESPONDING_SOURCE.txt`, `BUILD_PYTHON_DEPS.txt`, and `licenses/` (including `Qt-LGPL-3.0.txt`, `PySide6-Shiboken6-LGPL-3.0-NOTICE.txt`, `CPython-LICENSE.txt`, platform Qt/native notices, `APPIMAGE_RUNTIME_LICENSE.txt` on Linux, and per-package license texts).
+
+- **Modifying / replacing LGPL-3.0 Qt, PySide6, or Shiboken6:** Install your modified wheels in a Python 3.12 environment and run `python -m gui` from the source archive, or rebuild the portable bundle / AppImage via `packaging/build_bundle.py` (and `packaging/build_appimage.py` on Linux). You may reverse engineer the combined executable to debug your modifications to LGPL libraries.
+- **Modifying / replacing LGPL-2.1 `libfuse3` in the Linux AppImage runtime:** Run `./nxunbound-*.AppImage --appimage-extract` to run `./squashfs-root/AppRun` directly or repack with `appimagetool --no-appstream --runtime-file <custom-runtime> squashfs-root <output.AppImage>`.
+- To run the upstream Pillow Windows build recipe from its source archive, place `pillow-winbuild-versions.json` at `.github/dependencies.json` in the extracted Pillow source.

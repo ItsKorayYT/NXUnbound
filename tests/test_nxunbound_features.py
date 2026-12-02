@@ -286,10 +286,22 @@ class TestUpdaterAndCompatMetadata(unittest.TestCase):
         self.assertTrue(pre['update_available'])
 
     def test_compat_metadata_validation_and_sha256(self):
+        bundled_payload = {
+            'schema_version': 1,
+            'updated_at': '2026-01-01',
+            'database_version': '2026.01.01-1',
+            'min_runtime_version': '0.5.0-rc1',
+            'entries': {
+                '01006B601380E000': {
+                    'mali_status': 'verified_playable',
+                    'tested_gpu': 'Mali-G1-Ultra MC12',
+                }
+            },
+        }
         payload = {
             'schema_version': 1,
-            'updated_at': '2026-11-29',
-            'database_version': '2026.11.29-2',
+            'updated_at': '2026-01-01',
+            'database_version': '2026.01.01-2',
             'min_runtime_version': '0.5.0-rc1',
             'entries': {
                 '01006B601380E000': {
@@ -302,8 +314,10 @@ class TestUpdaterAndCompatMetadata(unittest.TestCase):
         good_sha = hashlib.sha256(raw).hexdigest()
 
         with tempfile.TemporaryDirectory() as tmp:
+            bundled = Path(tmp) / 'bundled_compat.json'
+            bundled.write_text(json.dumps(bundled_payload), encoding='utf-8')
             dest = Path(tmp) / 'nxunbound_compat.json'
-            with mock.patch.object(compat, 'user_compat_path', return_value=dest):
+            with mock.patch.object(compat, 'BUNDLED_DB', bundled), mock.patch.object(compat, 'user_compat_path', return_value=dest):
                 res = updater.apply_compat_metadata_bytes(raw, expected_sha256=good_sha, current_runtime='0.5.0-rc1')
                 self.assertEqual(res['sha256'], good_sha)
                 self.assertTrue(dest.is_file())

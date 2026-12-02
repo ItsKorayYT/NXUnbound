@@ -126,11 +126,11 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ needs.report.outputs.base_sha }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: verified-upstream-candidate
           path: ${{ runner.temp }}/verified
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: upstream-sync-report
           path: ${{ runner.temp }}/report

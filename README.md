@@ -37,26 +37,27 @@ Upstream `nx2android` primarily targets GPUs with hardware BC-compressed texture
 - **Stock ARM Mali Vulkan 1.3 Compatibility (Non-Root):** Clip-space depth range remapping (`-1..1 → 0..1`) without requiring `VK_EXT_depth_clip_control`, single-instance vertex divisor fallback, vertex SSBO `NonWritable` sanitization, and half-float vertex bitcast validation fixes—verified with **0 new Khronos Vulkan Validation Layer errors**.
 - **GPU Compute BC1–BC5/BC7 Texture Decoder (`bc_dec.comp`):** Decodes Switch block-compressed textures bit-exactly on the GPU into AFBC-optimal device-local images (`4–8×` lower staging bandwidth, **`74.4×` faster** than CPU decoding).
 - **Low-Overhead Tile-Based Replay Pipeline:** Eliminates mid-pass tile flushes, coalesces redundant barriers, uses `VK_KHR_load_store_op_none` on read-only depth passes, retains safe same-RT UI passes, and introduces a general-purpose **adaptive pipelined early GPU submission** controller (`DM_VK_EARLY_KICK=auto`).
-- **Coherency & Pacing Stability:** O(1) dirty-page tracking with host command shadow + write-combined AHardwareBuffer pools (`pools_sync` reduced `-99%`), dedicated Vulkan present queue via timeline semaphores, display-refresh-locked pacing, median-of-5 GPU duration estimation, and thermally-guarded ADPF scheduling.
+- **Coherency & Pacing Stability:** O(1) dirty-page tracking with host command shadow + write-combined AHardwareBuffer pools (`pools_sync` reduced `-99%`), low-contention single-queue Mali CSF submission (`DM_VK_PRESENT_QUEUE=0` default, with optional dedicated present queue via timeline semaphores), display-refresh-locked pacing, median-of-5 GPU duration estimation, and thermally-guarded adaptive ADPF scheduling (`52%` heavy / `72%` moderate).
 - **Fast Native Loading Pipeline:** Persistent 4-worker thread pool, lockless SPIR-V module creation, cache-aware parallel pipeline prewarm, and async deferred frees—matching or beating original console loading times.
 - **Opt-In Rolling Flight Recorder (`DM_VK_RECORDER=1`):** Zero-cost when off; captures a 256-frame RAM ring buffer and dumps drop-window forensics on a background thread with zero critical-path disk I/O.
-- **Cohesive Desktop & Android UX:** Dark-first obsidian/violet desktop studio UI (sidebar navigation, collapsible advanced options, searchable game library, save manager) and a matching zero-overhead Android pause menu & frametime HUD.
+- **Cohesive Desktop & Android UX:** Dark-first obsidian/violet desktop studio UI (sidebar navigation, collapsible advanced options, searchable game library, save manager, and sanitized diagnostics export) and a matching zero-overhead Android pause menu & frametime HUD.
 
 ---
 
 ## Performance Highlights
 
-Measured on physical non-root stock ARM Mali hardware (**MediaTek Dimensity 9500 / ARM Mali-G1-Ultra MC12**, stock ARM Vulkan driver `54.1.0`, Android 16, `120.19 Hz` panel, Standard Android Game Mode) running *Kirby's Return to Dream Land Deluxe* at **`1920×1080` Docked** with all diagnostics off unless noted (full methodology & A/B tables in [docs/MALI_DEVELOPMENT.md](docs/MALI_DEVELOPMENT.md) and [docs/TESTED_DEVICES.md](docs/TESTED_DEVICES.md)):
+Measured on our **sole NXUnbound-verified physical ARM Mali device** (**MediaTek Dimensity 9500 / ARM Mali-G1-Ultra MC12**, stock ARM Vulkan driver `54.1.0`, Android 16, `120.19 Hz` panel, Standard Android Game Mode, non-root) running *Kirby's Return to Dream Land Deluxe* `1.0.0` at **`1920×1080` Docked** with all diagnostics off unless noted. Other Mali GPUs (including Dimensity 7400 Ultra / Mali-G615 MC2), Adreno, and Xclipse devices have **not** been physically verified by NXUnbound; upstream `nx2android` results are kept separate (full methodology, A/B tables, and untested hardware boundaries in [docs/MALI_DEVELOPMENT.md](docs/MALI_DEVELOPMENT.md) and [docs/TESTED_DEVICES.md](docs/TESTED_DEVICES.md)):
 
-| Metric | Phase 1 Stock Mali Baseline | Phase 3 (`mali-phase3-checkpoint`) | **Phase 4 (`mali-phase4-checkpoint`)** | Improvement |
-|---|---:|---:|---:|---:|
-| **Sustained Stage 1-1 FPS (1080p Docked)** | `47.7–48.9 FPS` | `59.77 FPS` | **`59.51–60.00 FPS`** | **Locked 60 FPS** |
-| **GPU Busy Time (p50)** | `14.08 ms` (span) | `13.95 ms` | **`10.64 ms`** | **`-3.31 ms` vs P3** |
-| **GPU Headroom (< 16.67 ms)** | `< 2.6 ms` | `2.72 ms` | **`6.03 ms`** | **`2.2×` vs P3** |
-| **BC Texture Decode (Full Run)** | `1,520.5 ms` (CPU 1T) | `775.6 ms` (CPU 4T) | **`10.42 ms` (GPU Compute)** | **`74.4×` faster vs P3** |
-| **Boot → Frame 1 (Warm)** | `3.20 s` | `1.98–2.16 s` | **`~2.0 s`** | **`-38.3%`** (`2.2–3.3×` faster than Switch) |
-| **Real-World Manual Gameplay (13.7m, 49.4k frames)** | — | `83.6` >25ms drops/10k | **`51.0` >25ms drops/10k** (`100%` of 163 5s windows `p95 ≤ 16.65 ms`) | **`-39.0%` stutters, `-41.9%` freezes** |
-| **Thermal Status (Sustained Play)** | Status 0 | Status 0 (`27.2°C`) | **Status 0 (`24.8–30.6°C`)** | **Zero throttling** |
+| Metric | Phase 1 Baseline | Phase 3 (`mali-phase3-checkpoint`) | Phase 4 (`mali-phase4-checkpoint`) | **RC1 Mali CSF (`6e0bb95`)** | Improvement |
+|---|---:|---:|---:|---:|---:|
+| **Sustained Stage 1-1 FPS (1080p Docked)** | `47.7–48.9 FPS` | `59.77 FPS` | `59.51–60.00 FPS` | **`59.98 FPS`** (`−52%` drops: `123 → 59`, `0` `GPU_BUSY` / `0` `PRESENT_STALL`) | **Locked 60 FPS** |
+| **Planet Popstar World Map (1080p Docked)** | — | — | `48.3 FPS` (`p95 35.4 ms`) | **`57.6–58.6 FPS` sustained** (`59.89 FPS` controlled, `p95 19.1 ms`) | **`+9.3–11.6 FPS`, p95 `−46%`** |
+| **Cookie Country Hub (1080p Docked)** | `52.38 FPS` | — | — | **`60.0 FPS`** | **Locked 60 FPS** |
+| **GPU Busy Time (p50)** | `14.08 ms` (span) | `13.95 ms` | **`10.64 ms`** (`6.03 ms` headroom) | Single-queue CSF + adaptive `52%`/`72%` ADPF | **`−3.31 ms` (`2.2×` headroom vs P3)** |
+| **BC Texture Decode (Full Run)** | `1,520.5 ms` (CPU 1T) | `775.6 ms` (CPU 4T) | **`10.42 ms` (GPU Compute)** | **`10.42 ms` (GPU Compute)** | **`74.4×` faster vs P3** |
+| **Boot → Frame 1 (Warm)** | `3.20 s` | `1.98–2.16 s` | **`~2.0 s`** | **`~2.0 s`** | **`−38.3%`** (`2.2–3.3×` faster than Switch) |
+| **Real-World Manual Gameplay (13.7m, 49.4k frames)** | — | `83.6` >25ms drops/10k | **`51.0` >25ms drops/10k** (`100%` of 163 5s windows `p95 ≤ 16.65 ms`) | Retained + single-queue CSF & adaptive ADPF | **`−39.0%` stutters, `−41.9%` freezes** |
+| **Thermal Status (Sustained Play)** | Status 0 | Status 0 (`27.2°C`) | **Status 0 (`24.8–30.6°C`)** | **Status 0** | **Zero throttling** |
 
 ---
 
@@ -91,7 +92,7 @@ Measured on physical non-root stock ARM Mali hardware (**MediaTek Dimensity 9500
 
 ### For Players (Desktop App — No Programming Required)
 
-1. Download the **Windows x64 public beta** ZIP, verify it using `SHA256SUMS.txt`, and extract the whole archive before launching **NXUnbound**. Windows uses the Visual C++ v14 x64 Redistributable. [Install guide](packaging/INSTALL.md) · [Beta release notes](docs/RELEASE_NOTES.md)
+1. Download the **Windows x64 ZIP** or **Linux x64 AppImage** from the [Releases](https://github.com/ItsKorayYT/NXUnbound/releases) page and verify its SHA-256 against `SHA256SUMS.txt`. On Windows 10/11 x64, extract the entire ZIP (keeping `_internal` beside `nxunbound.exe`) and install the Microsoft Visual C++ v14 x64 Redistributable if missing. On Linux x64 (glibc 2.34+, e.g. Ubuntu 22.04+, Debian 12+, Fedora 35+, Arch Linux, AlmaLinux/RHEL 9+), mark the AppImage executable (`chmod +x`) and launch it (or use `--appimage-extract-and-run` without FUSE). [Install guide](packaging/INSTALL.md) · [Beta release notes](docs/RELEASE_NOTES.md)
 2. **Setup & Tools tab:** Click **Download Missing Tools** to fetch Android NDK r27c, .NET SDK 10, and Android platform-tools (~1 GB from Google and Microsoft), then set the path to your own Switch **`prod.keys`**.
 3. **Port Game tab:** Select your game dump folder (or merged `.nsp` / `.xci` / `.nsz` / `.xcz`), review the detected compatibility status, and click **Port Game**.
 4. **Install:** Enable **Install when done** with USB debugging active, or click **Install on Device** after the build completes.
@@ -120,7 +121,7 @@ Click a title in **Game Library** to see NXUnbound results, inherited upstream t
 Requires **Python 3.11+**, **Android NDK r27c**, **.NET SDK 10**, and **Android platform-tools** (`adb`):
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/ItsKorayYT/NXUnbound.git
 cd NXUnbound
 python -m pip install -r requirements.txt
 python -m porter tools --download
@@ -231,4 +232,4 @@ Our original contributions in **NXUnbound** and the combined work as a whole are
 
 Upstream portions inherited from [shirai91/nx2android](https://github.com/shirai91/nx2android) and [seedds/nxnative](https://github.com/seedds/nxnative) retain their original **MIT License** copyright and permission notices (see [nxnative/LICENSE](nxnative/LICENSE)). All third-party components retain their original licenses as documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Full licensing provenance and open legal/hosting considerations are documented transparently in [docs/LICENSING_AND_LEGAL_AUDIT.md](docs/LICENSING_AND_LEGAL_AUDIT.md).
 
-The Windows beta includes license texts, a dependency manifest, the matching NXUnbound source archive, and the separate third-party source archive. [Third-party notices](THIRD_PARTY_NOTICES.md) · [Upstream provenance](docs/UPSTREAM_PROVENANCE.md)
+The Windows x64 and Linux x64 beta releases include license texts, dependency manifests, the matching NXUnbound source archive (`nxunbound-<version>-source.tar.gz`), and platform-specific third-party source archives (`nxunbound-<version>-windows-x64-third-party-source.zip` and `nxunbound-<version>-linux-x64-third-party-source.zip`). [Third-party notices](THIRD_PARTY_NOTICES.md) · [Upstream provenance](docs/UPSTREAM_PROVENANCE.md)

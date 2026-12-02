@@ -1,34 +1,44 @@
 # Installing NXUnbound
 
-**NXUnbound** (*Native execution. Beyond boundaries.*) ports your own legally dumped Nintendo Switch games into standalone native Android apps. This bundle is self-contained—no Python or pip installation is required.
+**NXUnbound** (*Native execution. Beyond boundaries.*) ports your own legally dumped Nintendo Switch games into standalone native Android apps. Release bundles are self-contained—no Python or `pip` installation is required.
 
 ### What You Need
-- **Desktop:** Windows x64, macOS Apple silicon (M1+), or Linux (x64/arm64, Ubuntu 24.04 / Debian 13+ glibc 2.39+) with ~30 GB free disk space.
-- **Android Device:** ARM64 Android device with Vulkan 1.3 support—**ARM Mali** (stock non-root system driver supported in NXUnbound), **Qualcomm Adreno** (Snapdragon), or **Samsung Xclipse** (Exynos 2200+).
+- **Desktop (Prebuilt `v0.5.0-rc1` releases):**
+  - **Windows x64:** Windows 10 or 11 (x64) with the [Microsoft Visual C++ v14 x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/) and ~30 GB free disk space.
+  - **Linux x64 (AppImage):** x86_64 Linux desktop with **glibc 2.34+** (e.g. Ubuntu 22.04+, Debian 12+, Fedora 35+, Arch Linux, AlmaLinux/RHEL 9+), standard system X11/Wayland graphics libraries (`libxcb-cursor0` on Ubuntu/Debian for X11 sessions), and ~30 GB free disk space.
+  - **macOS (Apple silicon) / Linux arm64:** Build from source (`python -m pip install -r requirements.txt && python -m gui`).
+- **Android Device:** ARM64 Android device with Vulkan 1.3 support. **ARM Mali-G1-Ultra MC12 (Dimensity 9500, stock Vulkan `54.1.0`, Android 16)** is currently the sole physically NXUnbound-verified reference device; other Mali GPUs (including Dimensity 7400 Ultra / Mali-G615 MC2), Adreno, and Xclipse devices are either untested by NXUnbound or rely on inherited upstream `nx2android` profiles.
 - **Your Own Game Files & Keys:** Game dump (`NSP`, `XCI`, `NSZ`, or `XCZ`) and `prod.keys` dumped from your own Switch. NXUnbound never ships or downloads game files, keys, or firmware.
 
 ---
 
-## 1. Launch NXUnbound
+## 1. Verify & Launch NXUnbound
 
-- **Windows:** On Windows 10 or 11 x64, unzip `nxunbound-<version>-windows-x64.zip` and launch **`nxunbound.exe`**. Keep the `_internal` directory beside it. Install the system Visual C++ v14 x64 Redistributable if it is missing. [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
-- **macOS (Apple silicon):** Unzip `nxunbound-<version>-macos-arm64.zip`, clear the quarantine attribute once, and launch:
+Verify your download against `SHA256SUMS.txt` before running:
+- **Windows (PowerShell):** `(Get-FileHash nxunbound-v0.5.0-rc1-windows-x64.zip).Hash`
+- **Linux:** `sha256sum -c --ignore-missing SHA256SUMS.txt`
+
+Then launch:
+- **Windows (ZIP):** Unzip `nxunbound-<version>-windows-x64.zip` and launch **`nxunbound.exe`**. Keep the `_internal` directory beside it. Install the system [Microsoft Visual C++ v14 x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/) if it is missing.
+- **Linux (AppImage):** Download `nxunbound-<version>-linux-x64.AppImage`, make it executable, and run:
   ```bash
-  xattr -dr com.apple.quarantine ~/Downloads/nxunbound
-  ~/Downloads/nxunbound/nxunbound
+  chmod +x ~/Downloads/nxunbound-*-linux-x64.AppImage
+  ./nxunbound-*-linux-x64.AppImage
   ```
-- **Linux (ZIP):** Unzip `nxunbound-<version>-linux-x64.zip` (or `arm64`) and run:
+  - If FUSE 2/3 is unavailable (or inside a container), run with `--appimage-extract-and-run`.
+  - On Ubuntu/Debian X11 desktops, install `libxcb-cursor0` if Qt reports an `xcb` plugin load error.
+  - If `adb` reports `no permissions` on Linux, install `android-udev` / `android-sdk-platform-tools-common` (or add a udev rule for your phone's USB vendor ID and reconnect the cable).
+- **Linux (ZIP, if built locally):** Unzip `nxunbound-<version>-linux-x64.zip` and run:
   ```bash
   cd ~/Downloads/nxunbound
   chmod +x nxunbound
   ./nxunbound
   ```
-- **Linux (AppImage):** Download `nxunbound-<version>-linux-x64.AppImage` (or `arm64`), make it executable, and run:
+- **macOS (Apple silicon, if built locally):** Unzip `nxunbound-<version>-macos-arm64.zip`, clear the quarantine attribute once, and launch:
   ```bash
-  chmod +x ~/Downloads/nxunbound-*-linux-x64.AppImage
-  ./nxunbound-*-linux-x64.AppImage
+  xattr -dr com.apple.quarantine ~/Downloads/nxunbound
+  ~/Downloads/nxunbound/nxunbound
   ```
-  If FUSE 3 is unavailable, run with `--appimage-extract-and-run`.
 
 ---
 
@@ -42,8 +52,8 @@
 
 ## 3. Port & Install a Game (Port Game Tab)
 
-1. Choose your game folder or merged `.nsp`/`.xci`/`.nsz`/`.xcz` dump. The inspection card displays the Title ID, detected updates/DLC, and compatibility status.
-2. Adjust everyday options (`60 FPS target`, `Multithread replay`, `Touch-first game`) or expand **Advanced & Packaging Options** for custom package IDs, RomFS sharing, or custom Vulkan drivers.
+1. Choose your game folder or merged `.nsp`/`.xci`/`.nsz`/`.xcz` dump. The inspection card displays the Title ID, detected updates/DLC, and compatibility status (clearly separating NXUnbound verification from inherited upstream profiles).
+2. Review **Recommended Configuration** (or expand **Advanced & Packaging Options** for custom package IDs, RomFS sharing, custom Vulkan drivers, or flight recorder capture).
 3. Click **Port Game**. First builds take ~2–6 minutes on a fast SSD; rebuilds reuse unchanged stages.
 4. Enable **USB debugging** on your Android device and click **Install on Device** (or check **Install when done** before porting).
 
@@ -60,13 +70,18 @@
 
 - **`AllocateAddressRegion … refused (0x1803)` in device `log.txt`:** Rebuild with a higher **Extra address space** under **Advanced & Packaging Options** (`--alias-headroom 16` or `24`). Uses zero physical RAM and does not impact speed.
 - **Touch controls blocking touch-only games:** Enable **Touch-first game** (`--touch`) or toggle **Show gamepad** off in the in-game pause menu.
-- **Command-line access:** The bundled executable also exposes the full headless CLI:
+- **Command-line access:** Both `nxunbound.exe` and the Linux `.AppImage` expose the full headless CLI:
   ```bash
   nxunbound.exe -m porter -h
+  ./nxunbound-*-linux-x64.AppImage -m porter -h
   ```
 
 ---
 
-## 5. License & Corresponding Source
+## 5. License, Corresponding Source & LGPL Relinking
 
-**NXUnbound** and its binary bundles are distributed under **GPL-3.0-only** (`LICENSE`), preserving upstream MIT notices (`UPSTREAM_MIT_LICENSE` and `nxnative/LICENSE`) and all third-party licenses (`THIRD_PARTY_NOTICES.md`). See `CORRESPONDING_SOURCE.txt` inside this bundle for the exact Git commit, bundled Python dependency manifest (`BUILD_PYTHON_DEPS.txt`), and instructions for obtaining `nxunbound-<version>-source.tar.gz` or rebuilding from source.
+**NXUnbound** and its binary bundles are distributed under **GPL-3.0-only** (`LICENSE`), preserving upstream MIT notices (`UPSTREAM_MIT_LICENSE` and `nxnative/LICENSE`) and all third-party licenses (`THIRD_PARTY_NOTICES.md` and `licenses/`).
+
+- See `CORRESPONDING_SOURCE.txt` inside the bundle for the exact Git commit, bundled Python dependency manifest (`BUILD_PYTHON_DEPS.txt`), and instructions for obtaining `nxunbound-<version>-source.tar.gz` and the platform third-party source archive (`nxunbound-<version>-windows-x64-third-party-source.zip` or `nxunbound-<version>-linux-x64-third-party-source.zip`).
+- **Replacing LGPL-3.0 Qt/PySide6/Shiboken6:** Install your modified wheels in a Python 3.12 environment and run `python -m gui` from the source archive, or rebuild the portable bundle / AppImage via `packaging/build_bundle.py` (and `packaging/build_appimage.py` on Linux).
+- **Replacing LGPL-2.1 `libfuse3` in the Linux AppImage runtime:** Extract the AppImage with `./nxunbound-*.AppImage --appimage-extract` and run `./squashfs-root/AppRun` directly, or repack with your custom runtime using `appimagetool --no-appstream --runtime-file <custom-runtime> squashfs-root <output.AppImage>`.
