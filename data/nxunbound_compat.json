@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "min_runtime_version": "0.5.0-rc1",
-  "database_version": "2026.11.29-1",
-  "updated_at": "2026-11-29T21:00:00Z",
+  "database_version": "2026.12.02-1",
+  "updated_at": "2026-12-02T18:50:00Z",
   "source": "NXUnbound built-in compatibility verification database",
   "entries": {
     "01006B601380E000": {
@@ -14,8 +14,8 @@
       "gpu_tier": "mali_flagship",
       "driver_version": "Stock ARM Vulkan 54.1.0",
       "game_version": "1.0.0 (v0)",
-      "runtime_version": "0.4.0 (mali-phase4-checkpoint cdcfddb3)",
-      "tested_resolution_fps": "1920x1080 Docked · 59.5–60.0 FPS (10.64 ms GPU busy, 6.03 ms headroom)",
+      "runtime_version": "0.5.0-rc1 (mali-csf-60fps-checkpoint 6e0bb95)",
+      "tested_resolution_fps": "1920x1080 Docked · 59.98 FPS Stage 1-1 (−52% drops, 0 GPU_BUSY), 57.6–59.9 FPS Planet Popstar World Map (up from 48.3 FPS, p95 35.4 → 19.1 ms)",
       "recommended_config": {
         "mode": "docked",
         "fps60": false,
@@ -29,7 +29,7 @@
         "Occasional upstream SDK yield watchdog log message at sdk+0xe3b110 (gameplay remains responsive).",
         "Movies, multiplayer, sub-games, and amiibo remain partially unchecked."
       ],
-      "verification_notes": "Phase 4 measurements include a 49,449-frame manual gameplay run with thermal status 0. A separate boot-to-stage validation pass reported zero new Vulkan validation errors.",
+      "verification_notes": "Verified on commit 6e0bb95 (mali-csf-60fps-checkpoint) with Mali CSF single-queue default (DM_VK_PRESENT_QUEUE=0) and adaptive 52%/72% ADPF target: Planet Popstar World Map improved from 48.3 to 57.6–58.6 FPS sustained (59.89 FPS controlled, p95 35.4 -> 19.1 ms), Stage 1-1 gameplay dropped frames fell 52% (123 -> 59, 0 GPU_BUSY, 0 PRESENT_STALL, 59.98 FPS), alongside Phase 4 49,449-frame manual gameplay run at thermal status 0.",
       "verification_match": {
         "vendor": "mali",
         "gpu": "Mali-G1-Ultra MC12",

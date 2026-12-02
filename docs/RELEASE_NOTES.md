@@ -9,6 +9,8 @@ NXUnbound converts your own Nintendo Switch game dumps into Android apps. The fi
 - The update checker uses `ItsKorayYT/NXUnbound`. Select the Prerelease channel in Setup & Tools for beta updates. Downloads require the published SHA-256 digest and are extracted by the user.
 - Android APKs use the game's launcher artwork when your dump includes it. APK updates require the existing signing key to keep Android app data and saves. Benchmark tools use dedicated Android packages.
 - The Android overlay includes the redesigned pause menu, touch layout editor, FPS display, and frametime graph. The runtime retains stock Mali compatibility, GPU BC decoding, parallel prewarming, and refresh-aligned frame pacing.
+- **Mali CSF single-queue default & adaptive ADPF heavy-load tier (`6e0bb95`):** Disabling dual-queue present contention (`DM_VK_PRESENT_QUEUE=0` by default) and tightening the thermally-guarded ADPF target to `52%` under heavy GPU load (`thermal == 0`) improved Kirby's Return to Dream Land Deluxe (1920×1080 docked, Dimensity 9500 / Mali-G1-Ultra MC12 / stock ARM Vulkan 54.1.0) on Planet Popstar World Map from **48.3 FPS → 57.6–58.6 FPS sustained (59.89 FPS controlled)** with frame-time p95 cut from **35.4 → 19.1 ms**, and reduced Stage 1-1 gameplay dropped frames by **52%** (**123 → 59 drops**, **0 `GPU_BUSY` / 0 `PRESENT_STALL` drops**, **59.98 FPS**).
+- **Performance flight recorder & diagnostic export:** Toggle `DM_VK_RECORDER=1` from the GUI or `porter diagnostics recorder` and export sanitized diagnostic bundles (`porter diagnostics export`) with no saves or device serials.
 
 ## Install and try the beta
 
