@@ -91,7 +91,7 @@ It refuses when the game's code on the device was rewritten with other rewriter 
 - `nxnative/`: our fork of nxnative (see [nxnative](#nxnative)), with the Android runtime in `nxnative/dm/android/` and the game profiles in `nxnative/dm/games/`.
 - `packaging/`: the player's bundle (`python packaging/build_bundle.py`).
 - `devtools/`: scripts for bringing up a game on a connected device (`devtools/device.json` names the device: `{"serial": "...", "package": "..."}`).
-- `probes/`, `RESEARCH.md`: the feasibility study and the first on-device probes.
+- `probes/`, `docs/RESEARCH.md`: the feasibility study and the first on-device probes.
 - `.githooks/`: the commit-msg hook (see [Commit messages](#commit-messages)).
 
 ## Adding a game
@@ -164,7 +164,7 @@ from gameplay validation.
 
 `test_vk_pixel_history` exercises production ROI/HDR helpers and mocked Vulkan
 capture/fence/resource behavior. Its harness also runs natively on Android.
-See [diagnostic switches](../.claude/skills/switch-android-port/references/switches.md)
+See [the settings registry](../nxnative/dm/settings.tsv) (`DM_VK_PIXHIST_*`)
 for pixel-history usage and limits.
 
 `test_fragment_output_masks` compiles the production attachment-state loop and

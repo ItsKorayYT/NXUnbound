@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Render NXUnbound raster branding assets from SVG masters:
 #   - gui/icon.png (256 px window icon)
-#   - packaging/nxunbound.ico & packaging/nx2android.ico (16-256 px Windows icon)
+#   - packaging/nxunbound.ico (16-256 px Windows icon)
 #   - docs/brand/mark-512.png, android-icon-512.png, android-icon-fg.png, android-icon-bg.png
 #   - docs/brand/banner-hero.png (1280x360), docs/brand/social-preview.png (1280x640)
 # Needs PySide6 (QtGui + qsvg plugin) and Pillow.
@@ -76,7 +76,6 @@ def main():
     icon_256.save(ROOT / 'gui/icon.png')
     ico_sizes = [(s, s) for s in (16, 24, 32, 48, 64, 128, 256)]
     icon_256.save(ROOT / 'packaging/nxunbound.ico', sizes=ico_sizes)
-    icon_256.save(ROOT / 'packaging/nx2android.ico', sizes=ico_sizes)
     icon_512.save(brand / 'mark-512.png')
     icon_512.save(brand / 'android-icon-512.png')
 
