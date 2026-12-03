@@ -5,6 +5,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ---
 
+## [0.5.0-rc2] — 2026-12-03
+
+### Windows Packaging Hotfix & HTTPS Verification
+- **Clean official CPython Windows build:** Rebuilt the Windows x64 portable bundle from a clean, standalone CPython `3.12.14` (`python-build-standalone 20260825`, SHA-256 verified) environment completely independent of Codex/AI-agent runtimes, resolving the `v0.5.0-rc1` Windows HTTPS `FileNotFoundError` in `ssl.SSLContext.__new__` that broke the update checker and Setup & Tools dependency downloads.
+- **Build-runtime cleanliness guard & frozen HTTPS checks:** Added `verify_clean_build_runtime()` and `verify_frozen_https()` to `packaging/build_bundle.py` (and enabled `--check-live-https` in `.github/workflows/release-windows.yml` and `.github/workflows/release-linux.yml`) so builds refuse non-standard/patched `ssl.py` runtimes and verify TLS certificate + hostname validation (`CERT_REQUIRED`, `check_hostname=True`).
+- **Packaging HTTPS regression tests:** Added `tests/test_packaging_https.py` covering clean runtime validation, strict TLS certificate/hostname verification, HTTPS-only updater checks, and opt-in live HTTPS / standalone executable update-checker verification.
+- **Unchanged Android runtime:** No changes to the Android runtime, Mali Vulkan optimizations, or game compatibility profiles compared to `v0.5.0-rc1`.
+
+---
+
 ## [0.5.0-rc1] — 2026-12-02
 
 ### Mali CSF 60 FPS Tuning, Diagnostics & Release Packaging

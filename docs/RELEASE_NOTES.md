@@ -1,30 +1,36 @@
-# NXUnbound v0.5.0-rc1 — Public Beta
+# NXUnbound v0.5.0-rc2 — Public Beta (Windows Packaging Hotfix)
 
-NXUnbound converts your own legally dumped Nintendo Switch games into standalone native Android apps. This first public prerelease provides **Windows x64** (portable ZIP) and **Linux x64** (AppImage) desktop builds, a redesigned Android overlay, Phase 1–4 stock ARM Mali Vulkan work, and the Mali CSF single-queue + adaptive ADPF update (`6e0bb95`).
+NXUnbound converts your own legally dumped Nintendo Switch games into standalone native Android apps. This `v0.5.0-rc2` prerelease is a **packaging hotfix** for `v0.5.0-rc1` that rebuilds the **Windows x64** portable bundle from a clean, standalone CPython `3.12.14` (`python-build-standalone 20260825`) environment so HTTPS certificate validation, the built-in update checker, and Setup & Tools toolchain downloads work out of the box.
 
-## What’s new
+> **Upgrading from `v0.5.0-rc1`:** Windows users on `v0.5.0-rc1` **must** manually download `v0.5.0-rc2` because the `v0.5.0-rc1` Windows ZIP froze a host-patched `ssl.py` that broke HTTPS inside `nxunbound.exe`. The Android runtime, Mali Vulkan optimizations, and game compatibility are unchanged from `v0.5.0-rc1`.
 
-- **Hardware-aware recommendations:** The desktop app detects the selected Android device and recommends settings using its GPU, Vulkan driver, and game profile. Choose **Recommended**, **Performance**, **Battery Saver**, or **Custom** before creating a port.
-- **Separated compatibility evidence:** The Game Library distinguishes NXUnbound physical hardware verification from inherited upstream `nx2android` results. Compatibility metadata can update independently of the desktop app.
+## What changed in `v0.5.0-rc2`
+
+- **Fixed Windows x64 HTTPS (`ssl.SSLContext`):** Rebuilt `nxunbound-v0.5.0-rc2-windows-x64.zip` from a clean, SHA-256-verified CPython `3.12.14` environment independent of any Codex or AI-agent runtime. TLS certificate and hostname verification (`CERT_REQUIRED`, `check_hostname=True`) remain fully enabled, and the live update checker, Setup & Tools dependency downloads, and standalone game conversion have been verified on Windows.
+- **Build-runtime guard & live HTTPS packaging checks:** `packaging/build_bundle.py` now refuses to build from non-standard/patched `ssl.py` runtimes and validates frozen TLS initialization (plus optional `--check-live-https` verification of certificate validation and `porter update check`).
+- **Packaging HTTPS regression tests:** Added `tests/test_packaging_https.py` to prevent future runtime contamination or broken TLS validation in packaged builds.
+- **Matching Windows & Linux release set:** Provides freshly built `v0.5.0-rc2` Windows x64 ZIP and Linux x64 AppImage binaries, matching source snapshot, third-party source archives, and unified `SHA256SUMS.txt`.
+
+## Highlights from `v0.5.0-rc1` (included unchanged)
+
+- **Hardware-aware recommendations:** Detects the selected Android device and recommends settings using its GPU, Vulkan driver, and game profile (**Recommended**, **Performance**, **Battery Saver**, or **Custom**).
+- **Separated compatibility evidence:** Distinguishes NXUnbound physical hardware verification from inherited upstream `nx2android` results.
 - **Verified update checker:** Uses `ItsKorayYT/NXUnbound` over HTTPS. Select the **Prerelease** channel in **Setup & Tools** for beta updates. Downloads verify the published SHA-256 digest and support both Windows `.zip` and Linux `.AppImage` assets.
-- **Game artwork & save preservation:** Generated APKs use the game's launcher artwork from your dump when available. Updates retain existing Android app data and saves when the package ID and signing key match.
-- **Redesigned Android overlay & runtime:** Includes the updated pause menu, touch layout editor, FPS display, and frametime graph while retaining stock Mali compatibility, GPU compute BC1–BC5/BC7 decoding, parallel prewarming, and refresh-aligned frame pacing.
-- **Mali CSF single-queue default & adaptive ADPF heavy-load tier (`6e0bb95`):** Disabling dual-queue present contention (`DM_VK_PRESENT_QUEUE=0` by default) and tightening the thermally-guarded ADPF target to `52%` under heavy GPU load (`thermal == 0`) improved *Kirby's Return to Dream Land Deluxe* `1.0.0` (1920×1080 docked, Dimensity 9500 / ARM Mali-G1-Ultra MC12 / stock ARM Vulkan `54.1.0`, Android 16) on Planet Popstar World Map from **48.3 FPS → 57.6–58.6 FPS sustained (59.89 FPS controlled)** with frame-time p95 cut from **35.4 → 19.1 ms**, achieved **60.0 FPS** in Cookie Country Hub, and reduced Stage 1-1 gameplay dropped frames by **52%** (**123 → 59 drops**, **0 `GPU_BUSY` / 0 `PRESENT_STALL` drops**, **59.98 FPS**) at Thermal Status 0.
-- **Performance flight recorder & diagnostic export:** Toggle `DM_VK_RECORDER=1` from the GUI or `porter diagnostics recorder`, and export privacy-sanitized diagnostic bundles (`porter diagnostics export`) with no saves, keys, or device serials.
+- **Redesigned Android overlay & Mali CSF tuning (`6e0bb95`):** Includes the updated pause menu, touch layout editor, FPS/frametime HUD, flight recorder controls (`DM_VK_RECORDER=1` / `porter diagnostics export`), GPU compute BC1–BC5/BC7 decoding, parallel prewarming, single-queue Mali CSF default (`DM_VK_PRESENT_QUEUE=0`), and thermally-guarded adaptive ADPF (`52%` heavy GPU load tier). On *Kirby's Return to Dream Land Deluxe* `1.0.0` (1920×1080 docked, Dimensity 9500 / ARM Mali-G1-Ultra MC12 / stock ARM Vulkan `54.1.0`, Android 16), Planet Popstar World Map rose from **48.3 FPS → 57.6–58.6 FPS sustained (59.89 FPS controlled)** with p95 cut **35.4 → 19.1 ms**, Cookie Country Hub held **60.0 FPS**, and Stage 1-1 dropped frames fell **52%** (**123 → 59 drops**, **0 `GPU_BUSY` / 0 `PRESENT_STALL`**, **59.98 FPS**) at Thermal Status 0.
 
 ## Install and try the beta
 
 ### Windows x64 (Portable ZIP)
-1. Download `nxunbound-v0.5.0-rc1-windows-x64.zip` and verify its SHA-256 against `SHA256SUMS.txt`.
+1. Download `nxunbound-v0.5.0-rc2-windows-x64.zip` and verify its SHA-256 against `SHA256SUMS.txt`.
 2. Extract the entire ZIP and run `nxunbound.exe`. Windows 10 or 11 x64 requires the [Microsoft Visual C++ v14 x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/). Keep the `_internal` folder next to `nxunbound.exe`.
 
 ### Linux x64 (AppImage)
-1. Download `nxunbound-v0.5.0-rc1-linux-x64.AppImage` and verify its SHA-256 against `SHA256SUMS.txt`.
+1. Download `nxunbound-v0.5.0-rc2-linux-x64.AppImage` and verify its SHA-256 against `SHA256SUMS.txt`.
 2. Requires an x86_64 Linux desktop with **glibc 2.34+** (e.g. Ubuntu 22.04+, Debian 12+, Fedora 35+, Arch Linux, AlmaLinux/RHEL 9+) and standard system X11/Wayland graphics libraries (`libxcb-cursor0` on Ubuntu/Debian for X11).
 3. Make it executable and launch:
    ```bash
-   chmod +x nxunbound-v0.5.0-rc1-linux-x64.AppImage
-   ./nxunbound-v0.5.0-rc1-linux-x64.AppImage
+   chmod +x nxunbound-v0.5.0-rc2-linux-x64.AppImage
+   ./nxunbound-v0.5.0-rc2-linux-x64.AppImage
    ```
    If FUSE 2/3 is unavailable, launch with `--appimage-extract-and-run`.
 
@@ -41,9 +47,9 @@ NXUnbound converts your own legally dumped Nintendo Switch games into standalone
 ## Licensing & Corresponding Source
 
 This release is distributed under **GPL-3.0-only** while preserving upstream **MIT** and third-party notices. Alongside both platform binaries, this release provides:
-- `nxunbound-v0.5.0-rc1-source.tar.gz` — exact NXUnbound Git source archive matching `RELEASE_COMMIT.txt`
-- `nxunbound-v0.5.0-rc1-windows-x64-third-party-source.zip` & `nxunbound-v0.5.0-rc1-windows-x64-deps.txt`
-- `nxunbound-v0.5.0-rc1-linux-x64-third-party-source.zip` & `nxunbound-v0.5.0-rc1-linux-x64-deps.txt`
+- `nxunbound-v0.5.0-rc2-source.tar.gz` — exact NXUnbound Git source archive matching `RELEASE_COMMIT.txt`
+- `nxunbound-v0.5.0-rc2-windows-x64-third-party-source.zip` & `nxunbound-v0.5.0-rc2-windows-x64-deps.txt`
+- `nxunbound-v0.5.0-rc2-linux-x64-third-party-source.zip` & `nxunbound-v0.5.0-rc2-linux-x64-deps.txt`
 - `nxunbound_compat.json`, `RELEASE_COMMIT.txt`, and unified `SHA256SUMS.txt`
 
 See [Third-Party Notices](../THIRD_PARTY_NOTICES.md) and [Installing NXUnbound](../packaging/INSTALL.md) for full licensing, LGPL relinking, and setup details.

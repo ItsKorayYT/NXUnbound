@@ -1,13 +1,13 @@
-# Publishing NXUnbound v0.5.0-rc1
+# Publishing NXUnbound v0.5.0-rc2
 
-Use the reviewed public history from the `NXUnbound-public` checkout. Both Windows x64 and Linux x64 release binaries, dependency manifests, and third-party source archives must be staged together in one directory alongside the matching `nxunbound-v0.5.0-rc1-source.tar.gz`, `nxunbound_compat.json`, `RELEASE_COMMIT.txt`, and unified `SHA256SUMS.txt`. Verify the destination is ready and run these commands only after explicit release approval.
+Use the reviewed public history from the `NXUnbound-public` checkout. Both Windows x64 and Linux x64 release binaries, dependency manifests, and third-party source archives must be staged together in one directory alongside the matching `nxunbound-v0.5.0-rc2-source.tar.gz`, `nxunbound_compat.json`, `RELEASE_COMMIT.txt`, and unified `SHA256SUMS.txt`. Verify the destination is ready and run these commands only after explicit release approval.
 
 ```powershell
 $Repo = 'ItsKorayYT/NXUnbound'
 $Public = (Get-Location).Path
 $Root = Split-Path $Public -Parent
-$Assets = Join-Path $Root 'NXUnbound-v0.5.0-rc1-release'
-$Tag = 'v0.5.0-rc1'
+$Assets = Join-Path $Root 'NXUnbound-v0.5.0-rc2-release'
+$Tag = 'v0.5.0-rc2'
 $Commit = (Get-Content (Join-Path $Assets 'RELEASE_COMMIT.txt') -Raw).Trim()
 $Target = "https://github.com/$Repo.git"
 if (!(Test-Path (Join-Path $Assets 'SHA256SUMS.txt'))) { throw 'Missing release checksums' }
@@ -25,13 +25,13 @@ if ($LASTEXITCODE) { throw 'Verify the existing local tag before retrying' }
 git -C $Public push --atomic $Target "${Commit}:refs/heads/main" "refs/tags/${Tag}:refs/tags/${Tag}"
 if ($LASTEXITCODE) { throw 'Push failed; resolve repository state before retrying' }
 $Names = @(
-    'nxunbound-v0.5.0-rc1-windows-x64.zip',
-    'nxunbound-v0.5.0-rc1-windows-x64-deps.txt',
-    'nxunbound-v0.5.0-rc1-windows-x64-third-party-source.zip',
-    'nxunbound-v0.5.0-rc1-linux-x64.AppImage',
-    'nxunbound-v0.5.0-rc1-linux-x64-deps.txt',
-    'nxunbound-v0.5.0-rc1-linux-x64-third-party-source.zip',
-    'nxunbound-v0.5.0-rc1-source.tar.gz',
+    'nxunbound-v0.5.0-rc2-windows-x64.zip',
+    'nxunbound-v0.5.0-rc2-windows-x64-deps.txt',
+    'nxunbound-v0.5.0-rc2-windows-x64-third-party-source.zip',
+    'nxunbound-v0.5.0-rc2-linux-x64.AppImage',
+    'nxunbound-v0.5.0-rc2-linux-x64-deps.txt',
+    'nxunbound-v0.5.0-rc2-linux-x64-third-party-source.zip',
+    'nxunbound-v0.5.0-rc2-source.tar.gz',
     'nxunbound_compat.json',
     'SHA256SUMS.txt',
     'RELEASE_COMMIT.txt'
@@ -45,7 +45,7 @@ if ($LASTEXITCODE) { throw 'Draft release creation failed' }
 Review the draft prerelease and confirm both platform downloads, both third-party source archives, the NXUnbound source archive, and `SHA256SUMS.txt` are present. Then publish the draft:
 
 ```powershell
-gh release edit v0.5.0-rc1 --repo $Repo --draft=false --prerelease --latest=false
+gh release edit v0.5.0-rc2 --repo $Repo --draft=false --prerelease --latest=false
 ```
 
 The desktop update checker defaults to `$Repo` and accepts an override in Setup & Tools. Choose **Prerelease** to receive beta releases. Upload compatibility-only updates separately under a `compat-YYYY.MM.DD-N` tag when appropriate. [GitHub CLI release documentation](https://cli.github.com/manual/gh_release_create)

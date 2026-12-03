@@ -3,7 +3,7 @@
 **NXUnbound** (*Native execution. Beyond boundaries.*) ports your own legally dumped Nintendo Switch games into standalone native Android apps. Release bundles are self-contained—no Python or `pip` installation is required.
 
 ### What You Need
-- **Desktop (Prebuilt `v0.5.0-rc1` releases):**
+- **Desktop (Prebuilt `v0.5.0-rc2` releases):**
   - **Windows x64:** Windows 10 or 11 (x64) with the [Microsoft Visual C++ v14 x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/) and ~30 GB free disk space.
   - **Linux x64 (AppImage):** x86_64 Linux desktop with **glibc 2.34+** (e.g. Ubuntu 22.04+, Debian 12+, Fedora 35+, Arch Linux, AlmaLinux/RHEL 9+), standard system X11/Wayland graphics libraries (`libxcb-cursor0` on Ubuntu/Debian for X11 sessions), and ~30 GB free disk space.
   - **macOS (Apple silicon) / Linux arm64:** Build from source (`python -m pip install -r requirements.txt && python -m gui`).
@@ -15,7 +15,7 @@
 ## 1. Verify & Launch NXUnbound
 
 Verify your download against `SHA256SUMS.txt` before running:
-- **Windows (PowerShell):** `(Get-FileHash nxunbound-v0.5.0-rc1-windows-x64.zip).Hash`
+- **Windows (PowerShell):** `(Get-FileHash nxunbound-v0.5.0-rc2-windows-x64.zip).Hash`
 - **Linux:** `sha256sum -c --ignore-missing SHA256SUMS.txt`
 
 Then launch:
