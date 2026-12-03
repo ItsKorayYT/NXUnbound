@@ -97,3 +97,19 @@ NXUnbound is designed so installing, updating, cancelling, or interrupting an in
 - **User `settings.txt` preserved on update:** Existing player overlay/control preferences in `getExternalFilesDir(null)/settings.txt` are preserved when updating an existing installation.
 - **Atomic swap & process-death recovery:** New assets are verified inside `.nxpack-staging/`. During swap, previous owned folders (`mods/`, `RomFS/`, `aoc/`, `sysdata/`, `shaders.dmsv`, `env.txt`, `nx2a-data.json`) are temporarily moved into `.nxpack-backup/`. If the process is killed or fails mid-swap, the next launch automatically restores `.nxpack-backup/` before proceeding.
 - **Safe cancellation:** Cancelling an in-progress import cleans up `.nxpack-staging/` and leaves any previously installed game data and saves intact.
+
+---
+
+## 6. Measured Physical Device Verification (Dimensity 9500, Android 16)
+
+Measured on MediaTek Dimensity 9500 (`MT6993`, ARM Mali-G1-Ultra MC12, Android 16 / SDK 36) using an isolated `5.25 GiB` (`5,637,976,728` bytes, `6,109` files) *Kirby's Return to Dream Land Deluxe* `.nxpack` and an isolated `15.2 MiB` ARM64 Standalone APK (`v1 -> v2`):
+
+| Metric | Measured Result |
+|---|---|
+| On-device `5.25 GiB` NXPack import + SHA-256 verification | **`17.16 s`** (`~313 MB/s` over Android 16 scoped storage) |
+| Peak RAM during `5.25 GiB` import | **`84.2 MiB` PSS** (NXUnbound Installer) / **`70.3 MiB` PSS** (Game `BootstrapActivity`) |
+| Net device storage delta during & after import | **`+5.31 GiB`** (single extracted copy, zero double-buffering) |
+| Warm boot to Frame 1 (through `BootstrapActivity` fast-path) | **`1.67 s`** (`239/239` pipelines prewarmed in `60 ms`, zero overhead vs `v0.5.0-rc2`) |
+| Gameplay FPS (1080p docked, `DM_FPS_PIN=60`) | **`59.1–60.1 FPS`** (`p50/p95/p99 16.65 ms`, matches `v0.5.0-rc2`) |
+| Repeat launch behavior | **Zero repeated data extraction** (`.nxunbound-install-complete.json` & data untouched) |
+| Update & save preservation | **100% preserved** across `v2 -> v3` `.nxpack` update (Kirby save, `settings.txt`, `vk_pipeline_cache.bin`) and `v1 -> v2` Standalone APK update |

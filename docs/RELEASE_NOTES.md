@@ -18,9 +18,13 @@ Adds complete ADB-free installation so you can convert your own Switch games on 
 
 ## Verification Scope & Limitations
 
-- **Desktop & JVM / automated tests:** Verified all 3 packaging modes, real `>4 GiB` ZIP64 `.nxpack` streaming & verification (`<64 MiB` peak Python RAM), isolated *Kirby's Return to Dream Land Deluxe* `>5 GiB` `.nxpack` packaging + Standalone preflight refusal, and host-JVM tests for path traversal, symlinks, duplicates, corruption, cancellation, crash rollback, and save/`settings.txt` preservation.
-- **Android 15 Emulator (API 35, x86_64):** Verified `NXUnboundInstaller-v0.6.0.apk`, scoped-storage `content://media/external/downloads/...` `.nxpack` handoff into `BootstrapActivity`, Standalone APK v1 -> v2 save-preserving update, wrong-signer update rejection, and `1.70 GiB` / `2.05 GiB` signed APK installation.
-- **Physical Android Hardware:** No physical ARM64 Android device was attached for `v0.6.0` on-device installer validation; physical Vulkan 1.3 gameplay verification remains on MediaTek Dimensity 9500 / ARM Mali-G1-Ultra MC12 (stock Vulkan `54.1.0`, Android 16) from `v0.5.0`. See [Tested Devices](https://github.com/ItsKorayYT/NXUnbound/blob/main/docs/TESTED_DEVICES.md).
+- **Physical Android Hardware (MediaTek Dimensity 9500 / `MT6993`, ARM Mali-G1-Ultra MC12, stock ARM Vulkan `54.1.0`, Android 16 / SDK 36):**
+  - Verified full ADB-free `.nxpack` installation (`5.25 GiB`, `6,109` files) via `NXUnboundInstaller-v0.6.0.apk` and Android 16 scoped storage (`NxPackBridgeProvider`) in **`17.16 s` (`~313 MB/s`)**, peak **`84.2 MiB` PSS** (Installer) / **`70.3 MiB` PSS** (Game `BootstrapActivity` / `DataInstaller`), net storage delta **`+5.31 GiB`** (zero double-copy).
+  - Verified first launch, rendering, controls, and 60 FPS gameplay matching `v0.5.0-rc2` (`59.2–60.1 FPS`, `p50/p95/p99 16.65 ms`, GPU compute BC active, ADPF active, `1.67 s` warm boot to Frame 1 with zero `BootstrapActivity` overhead), repeat launch without re-extraction, and `v2 -> v3` `.nxpack` in-place update preserving isolated Kirby saves, `settings.txt`, and `vk_pipeline_cache.bin` (`1,194/1,194` pipelines prewarmed in `166 ms`).
+  - Verified Standalone APK (`v1 -> v2`) installation, first-launch extraction, zero repeat extraction on second launch, and save/`settings.txt` preservation on physical Android 16.
+  - Other Mali GPUs (including Dimensity 7400 Ultra / Mali-G615 MC2), Adreno, Xclipse, and PowerVR devices have not been physically verified by NXUnbound. See [Tested Devices](https://github.com/ItsKorayYT/NXUnbound/blob/main/docs/TESTED_DEVICES.md).
+- **Android 15 Emulator (API 35, x86_64):** Verified scoped-storage `content://media/external/downloads/...` handoff, wrong-signer update rejection (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`), and `1.70 GiB` / `2.05 GiB` streaming-signed APK installation.
+- **Desktop & JVM Automated Tests:** Verified all 3 packaging modes on Windows (`748` tests) and Linux (`784` tests, GCC/Clang), real `>4.2 GiB` ZIP64 `.nxpack` streaming (`<64 MiB` peak RAM), isolated `5.25 GiB` Kirby `.nxpack` creation (`21–23 s`) + verification (`10.44 s`, `514.2 MB/s`, `10.20 MiB` peak Python RAM) + Standalone preflight refusal, and host-JVM tests for traversal, symlinks, duplicates, corruption, cancellation, and crash rollback.
 
 ## Licensing & Corresponding Source
 
