@@ -5,7 +5,7 @@
 # (exact Python package versions) to satisfy GPLv3 Section 6 / LGPLv3 Section 4.
 #   python packaging/build_bundle.py                 (full binary bundle + source tarball + deps manifest)
 #   python packaging/build_bundle.py --source-only   (Corresponding Source tarball + license check only)
-import argparse, importlib.metadata, os, platform, shutil, subprocess, sys, tempfile
+import argparse, importlib.metadata, os, platform, shutil, ssl, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -13,6 +13,7 @@ DIST, WORK = ROOT / 'dist', ROOT / 'build/pyinstaller'
 APP = DIST / 'nxunbound'
 APPLE_TRANSLATOR = 'nxnative/dm/gfx/tools/dmsh_xlate_bin/'
 PLATFORM = {'win32': 'windows', 'darwin': 'macos'}.get(sys.platform, 'linux') + '-' + ('arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64')
+FORBIDDEN_RUNTIME_MARKERS = ('codex-runtimes', 'codex-primary-runtime', 'codex-rejected-cas')
 REQUIRED_LICENSE_FILES = (
     'LICENSE',
     'UPSTREAM_MIT_LICENSE',
@@ -160,6 +161,64 @@ def build_source_archive(ver, tree='HEAD'):
     return src_path
 
 
+def verify_clean_build_runtime(executable=None, base_prefix=None, ssl_file=None):
+    """Refuse to freeze bundles from Codex/AI-agent runtimes or patched ssl.py environments."""
+    exe = str(executable or sys.executable)
+    base = str(base_prefix or sys.base_prefix)
+    ssl_path = Path(ssl_file or ssl.__file__)
+    for label, value in (('sys.executable', exe), ('sys.base_prefix', base), ('ssl.__file__', str(ssl_path))):
+        low = value.lower()
+        for marker in FORBIDDEN_RUNTIME_MARKERS:
+            if marker in low:
+                raise RuntimeError(f'Refusing to build from non-standard runtime ({label} contains {marker!r}: {value})')
+    if ssl_path.is_file():
+        ssl_src = ssl_path.read_text(encoding='utf-8', errors='ignore').lower()
+        for marker in FORBIDDEN_RUNTIME_MARKERS:
+            if marker in ssl_src:
+                raise RuntimeError(f'Refusing to build from patched ssl.py ({ssl_path} references {marker!r})')
+    ctx = ssl.create_default_context()
+    if ctx.verify_mode != ssl.CERT_REQUIRED or not ctx.check_hostname:
+        raise RuntimeError('Default SSL context does not enforce certificate and hostname verification')
+
+
+def verify_frozen_https(exe_path, live_https=False):
+    """Verify the frozen executable initializes verified TLS and optionally passes live HTTPS checks."""
+    probe_lines = [
+        'import json, socket, ssl, sys, urllib.request',
+        'ctx = ssl.create_default_context()',
+        'assert ctx.verify_mode == ssl.CERT_REQUIRED, f"unexpected verify_mode={ctx.verify_mode!r}"',
+        'assert ctx.check_hostname is True, f"unexpected check_hostname={ctx.check_hostname!r}"',
+    ]
+    if live_https:
+        probe_lines.extend([
+            'req = urllib.request.Request("https://api.github.com/repos/ItsKorayYT/NXUnbound", headers={"User-Agent": "NXUnbound-Packaging-Check/1.0"})',
+            'with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:',
+            '    assert resp.status == 200, f"unexpected HTTPS status {resp.status}"',
+            'try:',
+            '    with socket.create_connection(("api.github.com", 443), timeout=15) as raw:',
+            '        with ctx.wrap_socket(raw, server_hostname="invalid.example.test"):',
+            '            raise AssertionError("hostname verification did not reject mismatched certificate")',
+            'except ssl.SSLCertVerificationError:',
+            '    pass',
+        ])
+    with tempfile.NamedTemporaryFile('w', suffix='.py', encoding='utf-8', delete=False) as tf:
+        tf.write('\n'.join(probe_lines) + '\n')
+        probe_path = Path(tf.name)
+    try:
+        res = subprocess.run([str(exe_path), str(probe_path)], capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(f'Frozen SSL/HTTPS verification failed ({res.returncode}):\n{res.stdout}\n{res.stderr}')
+        if live_https:
+            upd = subprocess.run([str(exe_path), '-m', 'porter', 'update', 'check', '--channel', 'prerelease', '--json'],
+                                 capture_output=True, text=True, check=True)
+            import json
+            payload = json.loads(upd.stdout)
+            if payload.get('error'):
+                raise RuntimeError(f'Frozen update checker failed live HTTPS check: {payload["error"]}')
+    finally:
+        probe_path.unlink(missing_ok=True)
+
+
 def verify_license_files(app_dir):
     missing = [rel for rel in REQUIRED_LICENSE_FILES if not (app_dir / rel).is_file()]
     if missing:
@@ -170,6 +229,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description='Build NXUnbound binary bundle and GPLv3 Corresponding Source archive.')
     ap.add_argument('--source-only', action='store_true', help='Only generate the git-archive Corresponding Source tarball and verify root license files.')
     ap.add_argument('--from-worktree', action='store_true', help='Snapshot changes to tracked files for a local candidate without editing the Git index.')
+    ap.add_argument('--check-live-https', action='store_true', help='Also verify live HTTPS certificate validation and the update checker in the built executable.')
     args = ap.parse_args(argv)
 
     for rel in ('LICENSE', 'nxnative/LICENSE', 'THIRD_PARTY_NOTICES.md'):
@@ -187,16 +247,18 @@ def main(argv=None):
         print(f'{src_archive} ({src_archive.stat().st_size / 2**20:.1f} MB)')
         return
 
+    verify_clean_build_runtime()
     if os.name == 'nt':   # the prebuilt launcher is flagged by Windows antivirus engines only
         sys.path.insert(0, str(ROOT / 'packaging'))
         import build_bootloader
         if not build_bootloader.is_local():
             sys.exit('PyInstaller has its prebuilt bootloader, which antivirus engines flag: run python packaging/build_bootloader.py first')
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--distpath', str(DIST), '--workpath', str(WORK), str(ROOT / 'packaging/nx2android.spec')], cwd=ROOT, check=True)
-    package_frozen(ver, commit, tree, src_archive, args.from_worktree)
+    live_https = args.check_live_https or os.environ.get('NXUNBOUND_CHECK_LIVE_HTTPS') == '1'
+    package_frozen(ver, commit, tree, src_archive, args.from_worktree, live_https=live_https)
 
 
-def package_frozen(ver, commit, tree, src_archive, from_worktree):
+def package_frozen(ver, commit, tree, src_archive, from_worktree, live_https=False):
     short_sha = commit[:8]
     files = [path for path in tracked(tree, 'nxnative') if not path.startswith(APPLE_TRANSLATOR)]
     for f in files:
@@ -240,6 +302,7 @@ def package_frozen(ver, commit, tree, src_archive, from_worktree):
         # Exercise the same frozen CLI entry point the GUI uses from the staging directory.
         subprocess.run([str(APP / exe_name), '-m', 'porter', 'profiles', '--json'], cwd=DIST,
                        stdout=subprocess.DEVNULL, check=True)
+        verify_frozen_https(APP / exe_name, live_https=live_https)
     z = DIST / f'nxunbound-{ver}-{PLATFORM}.zip'
     z.unlink(missing_ok=True)
     if sys.platform == 'darwin':

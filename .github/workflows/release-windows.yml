@@ -32,7 +32,7 @@ jobs:
       # after pip, which installs the prebuilt launcher: build_bundle.py refuses it (antivirus engines flag it); waf finds the runner's Visual Studio
       - run: python packaging/build_bootloader.py
       - run: python -m unittest discover tests
-      - run: python packaging/build_bundle.py
+      - run: python packaging/build_bundle.py --check-live-https
       - name: Package third-party sources
         run: |
           version=$(python -c 'from porter import __version__; print(__version__)')
