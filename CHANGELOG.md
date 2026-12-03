@@ -5,6 +5,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ---
 
+## [0.6.0] — 2026-12-03
+
+### ADB-Free Installation, NXPack Format & NXUnbound Installer for Android
+- **Desktop packaging modes (`--package-format nxpack|standalone|standard`):** Added NXPack (`.nxpack`), Standalone APK (`.apk`), and existing Standard (APK + Data) packaging modes to both the desktop GUI (`gui/app.py`) and CLI (`porter/cli.py`, `porter/pipeline.py`), complete with estimated output sizes, device storage requirements, compatibility warnings, and full backward compatibility with existing commands and profiles.
+- **NXPack (`.nxpack`) v1 streaming archive format (`porter/nxpack.py`, `docs/NXPACK_FORMAT.md`):** Versioned, large-file-safe ZIP64 `ZIP_STORED` archive containing instant-preview `header.json`, optional `artwork.png`, signed `app.apk`, complete generated `data/` tree, and trailing SHA-256 `manifest.json` bound to `header_sha256`. Uses bounded 1 MiB streaming I/O (zero full-archive RAM buffering, zero recompression overhead, zero decompression bombs) and rejects dumps, `prod.keys`, signing keys, saves, symlinks, path traversal, duplicates, and `DM_SAVE=` overrides. Added `porter nxpack inspect|verify|create`.
+- **NXUnbound Installer for Android (`android/installer/`, `NXUnboundInstaller-v0.6.0.apk`):** Offline, local native Android companion app (`org.nxunbound.installer`, obsidian-violet branding) supporting Storage Access Framework (SAF) file selection and file-manager `ACTION_VIEW`/`ACTION_SEND`, instant artwork/metadata preview, storage & integrity checks, official `PackageInstaller` APK streaming, scoped-storage handoff via token-authenticated `NxPackBridgeProvider` (`exported=false`, verifying caller package and signing certificate SHA-256), cancellation, and Launch Game. Requests only `REQUEST_INSTALL_PACKAGES` (no `INTERNET` or `QUERY_ALL_PACKAGES`).
+- **Standalone APK mode & streaming APK v2 signer (`nxnative/dm/android/apk/apksign.py`, `mkapk.py`):** Added bounded-memory streaming ZIP + streaming 1 MiB APK Signature Scheme v2 signing for embedding game assets under `assets/nxpack_embedded/`, with empirical Android preflight guard (`1,900,000,000` bytes / `~1.77 GiB`, `60,000` files) recommending `.nxpack` for larger games.
+- **Shared Android BootstrapActivity & save-safe importer (`nxnative/dm/android/java/org/nx2a/`):** Pure Android framework DEX (`bootstrap.dex`, compiled reproducibly via `porter/android_dex.py`) that fast-paths directly to `NativeActivity` with zero gameplay overhead when game data is installed, handles first-launch Standalone APK extraction, authorized `org.nxunbound.action.IMPORT_NXPACK` handoff, and manual SAF `.nxpack` selection. Stages into `.nxpack-staging/`, atomically swaps with `.nxpack-backup/` crash recovery, preserves user `settings.txt`, and never touches internal app save storage (`internalDataPath/save/`).
+- **Unchanged Android native C/Vulkan runtime:** Zero modifications to the native C/Vulkan runtime, Mali optimizations, shaders, or game profiles.
+
+---
+
 ## [0.5.0-rc2] — 2026-12-03
 
 ### Windows Packaging Hotfix & HTTPS Verification

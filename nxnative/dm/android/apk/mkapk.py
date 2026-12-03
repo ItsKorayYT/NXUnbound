@@ -12,14 +12,17 @@ _p.add_argument('--icon', help='launcher icon (a PNG, used at its own size: nodp
 _p.add_argument('--icon-fg', help='with --icon-bg: an adaptive icon\'s foreground layer (a PNG of the 108 dp layer, the launcher\'s mask shows the middle 72 dp); --icon stays for older launchers')
 _p.add_argument('--icon-bg', help='the adaptive icon\'s background layer (a PNG, like --icon-fg)')
 _p.add_argument('--asset', action='append', default=[], metavar='NAME=FILE', help='a file the app reads with AAssetManager as NAME (assets/NAME in the APK): the gamepad theme')
-_p.add_argument('--dex', help='optional classes.dex for a custom NativeActivity')
+_p.add_argument('--asset-dir', action='append', default=[], metavar='PREFIX=DIR', help='stream an entire directory tree into assets/PREFIX/... (used for standalone APK embedded data)')
+_p.add_argument('--dex', help='optional classes.dex for a custom NativeActivity or BootstrapActivity')
 _p.add_argument('--activity', default='android.app.NativeActivity', help='NativeActivity class name')
+_p.add_argument('--bootstrap-activity', default='', help='optional launcher BootstrapActivity class name (requires --dex); hands off to --activity once data is ready')
+_p.add_argument('--max-bytes', type=int, default=0, help='optional maximum APK byte size preflight limit (0 = 32-bit ZIP limit)')
 _p.add_argument('--release', action='store_true', help='not debuggable')
 _p.add_argument('--game-mode-performance', action='store_true', help='declare Performance Game Mode (requires the native NVN pacing policy)')
 _p.add_argument('--version-code', type=int, default=1, help='versionCode: a later port of the game must have a higher one to install over it')
 _p.add_argument('--version-name', default='1.0', help='versionName: the version the player sees (the game\'s display version)'); ARGS = _p.parse_args()
 PKG, LIB, LABEL = ARGS.package, ARGS.lib, ARGS.label
-if ARGS.activity != 'android.app.NativeActivity' and not ARGS.dex: _p.error('--activity requires --dex')
+if (ARGS.activity != 'android.app.NativeActivity' or ARGS.bootstrap_activity) and not ARGS.dex: _p.error('--activity / --bootstrap-activity requires --dex')
 if bool(ARGS.icon_fg) != bool(ARGS.icon_bg) or (ARGS.icon_fg and not ARGS.icon): _p.error('--icon-fg and --icon-bg go together, with --icon')
 MIN_SDK, TARGET_SDK = 29, 36
 ANDROID_NS = 'http://schemas.android.com/apk/res/android'
@@ -33,7 +36,8 @@ CONFIG_CHANGES = (0x0001 | 0x0002 | 0x0004 | 0x0008 | 0x0010 | 0x0020 | 0x0040 |
 # ---------------- binary XML ----------------
 ATTR_IDS = {  # android: attribute resource IDs (frameworks/base/core/res/res/values/public.xml)
     'label': 0x01010001, 'icon': 0x01010002, 'name': 0x01010003, 'hasCode': 0x0101000c, 'debuggable': 0x0101000f, 'exported': 0x01010010,
-    'configChanges': 0x0101001f, 'screenOrientation': 0x0101001e, 'value': 0x01010024, 'resource': 0x01010025, 'minSdkVersion': 0x0101020c, 'versionCode': 0x0101021b,
+    'launchMode': 0x0101001d, 'screenOrientation': 0x0101001e, 'configChanges': 0x0101001f, 'value': 0x01010024, 'resource': 0x01010025,
+    'mimeType': 0x01010026, 'scheme': 0x01010027, 'minSdkVersion': 0x0101020c, 'versionCode': 0x0101021b,
     'versionName': 0x0101021c, 'targetSdkVersion': 0x01010270, 'maxSdkVersion': 0x01010271, 'isGame': 0x010103f4, 'extractNativeLibs': 0x010104ea, 'appCategory': 0x01010545,
     'requestLegacyExternalStorage': 0x01010603, 'enableOnBackInvokedCallback': 0x0101066c, 'drawable': 0x01010199,
     'supportsPerformanceGameMode': 0x01010657}   # framework public-final.xml; GameModeConfig since API33
@@ -69,12 +73,24 @@ MANIFEST = ('manifest', [(False, 'package', PKG), (True, 'versionCode', ARGS.ver
         # #294: opt in only with the matching native performance policy; this mode replaces OEM interventions.
         ('meta-data', [(True, 'name', 'android.game_mode_config'), (True, 'resource', ('ref', GAME_MODE_ID))], []),
         ('meta-data', [(True, 'name', 'com.android.app.gamemode.performance.enabled'), (True, 'value', True)], []),   # Android 12, before XML config
-        ] if ARGS.game_mode_performance else []) + [
+        ] if ARGS.game_mode_performance else []) + ([
+        ('activity', [(True, 'name', ARGS.bootstrap_activity), (True, 'exported', True), (True, 'launchMode', 2), (True, 'configChanges', ('hex', CONFIG_CHANGES))], [
+            ('meta-data', [(True, 'name', 'org.nxunbound.host_activity'), (True, 'value', ARGS.activity)], []),
+            ('intent-filter', [], [
+                ('action', [(True, 'name', 'android.intent.action.MAIN')], []),
+                ('category', [(True, 'name', 'android.intent.category.LAUNCHER')], [])]),
+            ('intent-filter', [], [
+                ('action', [(True, 'name', 'org.nxunbound.action.IMPORT_NXPACK')], []),
+                ('category', [(True, 'name', 'android.intent.category.DEFAULT')], []),
+                ('data', [(True, 'scheme', 'content'), (True, 'mimeType', '*/*')], [])])]),
+        ('activity', [(True, 'name', ARGS.activity), (True, 'exported', False), (True, 'configChanges', ('hex', CONFIG_CHANGES))] + ([(True, 'screenOrientation', 6)] if ARGS.landscape else []), [
+            ('meta-data', [(True, 'name', 'android.app.lib_name'), (True, 'value', LIB)], [])])
+        ] if ARGS.bootstrap_activity else [
         ('activity', [(True, 'name', ARGS.activity), (True, 'exported', True), (True, 'configChanges', ('hex', CONFIG_CHANGES))] + ([(True, 'screenOrientation', 6)] if ARGS.landscape else []), [
             ('meta-data', [(True, 'name', 'android.app.lib_name'), (True, 'value', LIB)], []),
             ('intent-filter', [], [
                 ('action', [(True, 'name', 'android.intent.action.MAIN')], []),
-                ('category', [(True, 'name', 'android.intent.category.LAUNCHER')], [])])])])])
+                ('category', [(True, 'name', 'android.intent.category.LAUNCHER')], [])])])]))])
 
 def axml(root):
     # string pool: attribute names that carry resource IDs come first, in resource-map order
@@ -152,32 +168,54 @@ def walk_attrs(n):
     for a in n[1]: yield a
     for k in n[2]: yield from walk_attrs(k)
 
-from apksign import build_zip, cert, gen_key, sign_v2   # the stored ZIP and the v2 signer (apksign.py)
+from apksign import MAX_ZIP32_OFFSET, build_zip, cert, gen_key, sign_v2, write_signed_apk_stream   # the stored ZIP and the v2 signer (apksign.py)
+_ORIG_BUILD_ZIP, _ORIG_SIGN_V2 = build_zip, sign_v2
 
 def main():
     so, out = ARGS.so, ARGS.out
     keyf = ARGS.key if ARGS.key else os.path.join(os.path.dirname(os.path.abspath(out)), 'probe-signing-key.json')
-    if os.path.exists(keyf): k = {a: int(v) for a, v in json.load(open(keyf)).items() if a != 'cert'}; crt = bytes.fromhex(json.load(open(keyf))['cert'])
+    if os.path.exists(keyf):
+        raw_key = json.load(open(keyf))
+        k = {a: int(v) for a, v in raw_key.items() if a != 'cert'}; crt = bytes.fromhex(raw_key['cert'])
     else:
         t = time.time(); k = gen_key(); crt = cert(k)
         json.dump({**{a: str(v) for a, v in k.items()}, 'cert': crt.hex()}, open(keyf, 'w'))
         print(f'new signing key {keyf} ({time.time() - t:.1f} s)')
-    entries = [('AndroidManifest.xml', axml(MANIFEST), 4), (f'lib/arm64-v8a/lib{LIB}.so', open(so, 'rb').read(), 16384)]
-    if ARGS.dex: entries.append(('classes.dex', open(ARGS.dex, 'rb').read(), 4))
-    entries += [(f'lib/arm64-v8a/{os.path.basename(x)}', open(x, 'rb').read(), 16384) for x in ARGS.extra_so]
-    entries += [(f'assets/{n}', open(f, 'rb').read(), 4) for n, _, f in (x.partition('=') for x in ARGS.asset)]   # stored, as every entry: AAsset reads them in place
+    entries = [('AndroidManifest.xml', axml(MANIFEST), 4), (f'lib/arm64-v8a/lib{LIB}.so', so, 16384)]
+    if ARGS.dex: entries.append(('classes.dex', ARGS.dex, 4))
+    entries += [(f'lib/arm64-v8a/{os.path.basename(x)}', x, 16384) for x in ARGS.extra_so]
+    entries += [(f'assets/{n}', f, 4) for n, _, f in (x.partition('=') for x in ARGS.asset)]   # stored, as every entry: AAsset reads them in place
+    for spec in ARGS.asset_dir:
+        prefix, _, dpath = spec.partition('=')
+        prefix = prefix.strip('/')
+        if not prefix or not os.path.isdir(dpath):
+            sys.exit(f'--asset-dir expects PREFIX=DIR with an existing directory: {spec}')
+        for root, dirs, files in os.walk(dpath):
+            dirs.sort()
+            for fn in sorted(files):
+                fp = os.path.join(root, fn)
+                if os.path.islink(fp):
+                    sys.exit(f'--asset-dir refuses symlink: {fp}')
+                rel = os.path.relpath(fp, dpath).replace('\\', '/')
+                entries.append((f'assets/{prefix}/{rel}', fp, 4))
     drawables = []
     if ARGS.icon:
         icon = [(NODPI, 'res/drawable-nodpi-v4/icon.png')] + ([(ANYDPI_V26, 'res/drawable-anydpi-v26/icon.xml')] if ARGS.icon_fg else [])
         drawables = [('icon', icon)] + ([('icon_fg', [(NODPI, 'res/drawable-nodpi-v4/icon_fg.png')]), ('icon_bg', [(NODPI, 'res/drawable-nodpi-v4/icon_bg.png')])] if ARGS.icon_fg else [])
-        entries += [('res/drawable-nodpi-v4/icon.png', open(ARGS.icon, 'rb').read(), 4)]
-        if ARGS.icon_fg: entries += [('res/drawable-anydpi-v26/icon.xml', axml(ADAPTIVE_ICON), 4), ('res/drawable-nodpi-v4/icon_fg.png', open(ARGS.icon_fg, 'rb').read(), 4),
-                                     ('res/drawable-nodpi-v4/icon_bg.png', open(ARGS.icon_bg, 'rb').read(), 4)]
+        entries += [('res/drawable-nodpi-v4/icon.png', ARGS.icon, 4)]
+        if ARGS.icon_fg: entries += [('res/drawable-anydpi-v26/icon.xml', axml(ADAPTIVE_ICON), 4), ('res/drawable-nodpi-v4/icon_fg.png', ARGS.icon_fg, 4),
+                                     ('res/drawable-nodpi-v4/icon_bg.png', ARGS.icon_bg, 4)]
     if drawables or ARGS.game_mode_performance: entries.append(('resources.arsc', res_table(drawables, ARGS.game_mode_performance), 4))
     if ARGS.game_mode_performance: entries.append(('res/xml/game_mode_config.xml', axml(GAME_MODE_CONFIG), 4))
-    z, cd, eocd = build_zip(entries)
-    apk = sign_v2(z, cd, eocd, k, crt)
-    open(out, 'wb').write(apk)
-    print(f'{out}: {len(apk)} bytes, signer SHA-256 {hashlib.sha256(crt).hexdigest()[:16]}...')
+    limit = ARGS.max_bytes if ARGS.max_bytes > 0 else MAX_ZIP32_OFFSET
+    if build_zip is not _ORIG_BUILD_ZIP or sign_v2 is not _ORIG_SIGN_V2:
+        mem_entries = [(n, d if isinstance(d, (bytes, bytearray)) else open(d, 'rb').read(), al) for n, d, al in entries]
+        z, cd, eocd = build_zip(mem_entries)
+        apk = sign_v2(z, cd, eocd, k, crt)
+        open(out, 'wb').write(apk)
+        total = len(apk)
+    else:
+        total = write_signed_apk_stream(out, entries, k, crt, max_bytes=limit)
+    print(f'{out}: {total} bytes, signer SHA-256 {hashlib.sha256(crt).hexdigest()[:16]}...')
 
 if __name__ == '__main__': main()

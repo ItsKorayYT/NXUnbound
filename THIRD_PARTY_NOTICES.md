@@ -6,13 +6,14 @@ All upstream code from `shirai91/nx2android` and `seedds/nxnative` retains its o
 
 ---
 
-## 1. Upstream Projects
+## 1. Upstream Projects & First-Party Android Bytecode
 
 | Project | Path / Scope | License | Copyright / Upstream |
 |---|---|---|---|
 | `nx2android` | Root repo (`porter/`, `gui/`, `packaging/`, `devtools/`, `tests/`, `docs/`, `nxnative/dm/android/`) | MIT | `nx2android` contributors (`https://github.com/shirai91/nx2android`, baseline commit `f451c146`) |
 | `nxnative` | `nxnative/` subtree and adapted code (`dm/host/`, `dm/gfx/`, `dm/tools/`, `dm/games/`, `scripts/`) | MIT | Copyright (c) 2026 seedds (`https://github.com/seedds/nxnative`); see [`nxnative/LICENSE`](nxnative/LICENSE) |
 | `thehobbit85/nxnative` | Adapted cache/video helpers (`porter/product_cache.py`, `nxnative/dm/android/movie_avc.c`, `nxnative/dm/android/tools/shader_products.py`) | MIT | Adapted at commit `1f01e28c87da`; see [`nxnative/LICENSE`](nxnative/LICENSE) |
+| NXUnbound Android Bootstrap & Installer | `nxnative/dm/android/java/org/nx2a/` (`bootstrap.dex`) and `android/installer/` (`NXUnboundInstaller-*.apk`) | GPL-3.0-only | First-party NXUnbound Java sources compiled exclusively against standard Android SDK framework APIs (zero third-party Android libraries bundled); full source and build scripts (`porter/android_dex.py`, `android/installer/build_installer.py`) are included in the repository and release source archive |
 
 ---
 

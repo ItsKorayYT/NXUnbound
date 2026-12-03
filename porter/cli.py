@@ -60,6 +60,10 @@ def _parser():
     po.add_argument('--mode', default='auto', choices=('auto', 'docked', 'handheld'), help='render mode default in settings.txt (auto = profile default)')
     po.add_argument('--fps-pin', type=int, default=0, choices=(0, 30, 40, 60), help='optional frame-rate governor pin in env.txt (DM_FPS_PIN; 0 = adaptive)')
     po.add_argument('--super-res', default='auto', choices=('auto', 'on', 'off'), help='SGSR 1.0 super resolution default in settings.txt')
+    po.add_argument('--package-format', default='standard', choices=('nxpack', 'standalone', 'standard'),
+                    help='output format: nxpack (single .nxpack for ADB-free NXUnbound Installer, >4 GB), '
+                         'standalone (single self-contained .apk with first-launch setup, up to ~1.77 GB), '
+                         'or standard (separate .apk + -data folder, default)')
     po.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
     po.add_argument('--progress', default='auto', choices=('auto', 'bar', 'lines', 'json', 'off'), help='json: one JSON event per line, for the GUI')
     ins = sub.add_parser('install', help='install a port made earlier'); ins.add_argument('data', help='the data pack folder (<App>-data)'); ins.add_argument('--apk', help='the APK (default: <App>.apk beside the pack)')
@@ -143,6 +147,23 @@ def _parser():
         x.add_argument('--package', default='', help='installed Android package name (default: the only ported game installed)')
         x.add_argument('--device', default='', help='adb serial (default: configured or only connected device)')
         x.add_argument('--json', action='store_true')
+
+    nxp = sub.add_parser('nxpack', help='create, inspect, or verify ADB-free .nxpack game archives')
+    nxps = nxp.add_subparsers(dest='nxpack_cmd', required=True)
+    nxpi = nxps.add_parser('inspect', help='read header metadata from an .nxpack archive')
+    nxpi.add_argument('file', help='path to .nxpack archive'); nxpi.add_argument('--json', action='store_true')
+    nxpv = nxps.add_parser('verify', help='strictly validate structure and SHA-256 integrity of every entry in an .nxpack archive')
+    nxpv.add_argument('file', help='path to .nxpack archive')
+    nxpv.add_argument('--package', default='', help='require exact Android package name')
+    nxpv.add_argument('--signer', default='', help='require exact signer certificate SHA-256 hex')
+    nxpv.add_argument('--json', action='store_true')
+    nxpc = nxps.add_parser('create', help='package an existing signed APK and data pack folder into an .nxpack archive')
+    nxpc.add_argument('data', help='path to generated <App>-data folder')
+    nxpc.add_argument('--apk', required=True, help='path to signed game APK')
+    nxpc.add_argument('-o', '--out', required=True, help='destination .nxpack file path')
+    nxpc.add_argument('--version-code', type=int, default=1, help='APK versionCode integer')
+    nxpc.add_argument('--artwork', default='', help='optional PNG artwork path')
+    nxpc.add_argument('--json', action='store_true')
     return ap
 
 
@@ -466,6 +487,35 @@ def cmd_diagnostics(a):
     return 0
 
 
+def cmd_nxpack(a):
+    from porter import nxpack
+    try:
+        if a.nxpack_cmd == 'inspect':
+            res = nxpack.inspect_nxpack(a.file)
+        elif a.nxpack_cmd == 'verify':
+            res = nxpack.verify_nxpack(a.file, expected_package=a.package or None, expected_signer_sha256=a.signer or None)
+        else:
+            res = nxpack.create_nxpack(a.out, apk_path=a.apk, data_dir=a.data, version_code=a.version_code, artwork_path=a.artwork or None)
+    except (nxpack.NxPackError, OSError, ValueError) as e:
+        if a.json: _print_json({'error': str(e)})
+        else: print(e, file=sys.stderr)
+        return 1
+    if a.json:
+        _print_json(res)
+    elif a.nxpack_cmd == 'inspect':
+        h = res['header']
+        print(f'{h["name"]} ({h["package"]}, {h["title_id"]})')
+        print(f'  version: {h.get("display_version") or h["game_version"]} (versionCode {h["version_code"]})')
+        print(f'  APK: {h["apk_size"] / 2**20:.1f} MB  ·  Data: {h["total_bytes"] / 2**30:.2f} GB ({h["total_files"]:,} files)')
+        print(f'  Signer SHA-256: {h["signer_sha256"][:16]}…')
+    elif a.nxpack_cmd == 'verify':
+        h = res['header']
+        print(f'OK: {Path(res["path"]).name} — verified {res["verified_files"]:,} files ({res["verified_bytes"] / 2**20:.1f} MB) + app.apk for {h["package"]}')
+    else:
+        print(f'Created {res["path"]} ({res["size"] / 2**20:.1f} MB, zip64={res["zip64"]})')
+    return 0
+
+
 def main(argv):
     if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')   # game names and progress bars on a Windows console
     a = _parser().parse_args(argv)
@@ -474,5 +524,5 @@ def main(argv):
         'install': cmd_install, 'devices': cmd_devices, 'tools': cmd_tools, 'config': cmd_config,
         'saves': cmd_saves, 'driver': cmd_driver, 'host': cmd_driver,
         'deviceinfo': cmd_deviceinfo, 'recommend': cmd_recommend, 'compat': cmd_compat, 'update': cmd_update,
-        'diagnostics': cmd_diagnostics,
+        'diagnostics': cmd_diagnostics, 'nxpack': cmd_nxpack,
     }[a.cmd](a)

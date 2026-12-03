@@ -270,6 +270,8 @@ def package_frozen(ver, commit, tree, src_archive, from_worktree, live_https=Fal
         ('README.md', 'README.md'),
         ('CHANGELOG.md', 'CHANGELOG.md'),
         ('docs/RELEASE_NOTES.md', 'RELEASE_NOTES.md'),
+        ('docs/ADB_FREE_INSTALL.md', 'docs/ADB_FREE_INSTALL.md'),
+        ('docs/NXPACK_FORMAT.md', 'docs/NXPACK_FORMAT.md'),
         ('docs/ARCHITECTURE.md', 'docs/ARCHITECTURE.md'),
         ('docs/ARCHITECTURE_SUMMARY.md', 'docs/ARCHITECTURE_SUMMARY.md'),
         ('docs/BRAND_GUIDE.md', 'docs/BRAND_GUIDE.md'),
@@ -297,6 +299,8 @@ def package_frozen(ver, commit, tree, src_archive, from_worktree, live_https=Fal
     copy_dependency_licenses(APP)
     (APP / 'CORRESPONDING_SOURCE.txt').write_text(corresponding_source_text(ver, commit, src_archive.name, tree if from_worktree else None), encoding='utf-8')
     verify_license_files(APP)
+    if not (APP / 'nxnative/dm/android/apk/bootstrap.dex').is_file():
+        sys.exit('Missing nxnative/dm/android/apk/bootstrap.dex in staged bundle')
     exe_name = 'nxunbound.exe' if sys.platform == 'win32' else 'nxunbound'
     if (APP / exe_name).is_file():
         # Exercise the same frozen CLI entry point the GUI uses from the staging directory.

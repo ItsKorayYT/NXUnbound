@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ItsKorayYT/NXUnbound/releases/tag/v0.5.0-rc2"><img alt="Release: v0.5.0-rc2" src="https://img.shields.io/badge/Release-v0.5.0--rc2-8B5CF6?style=for-the-badge"></a>
+  <a href="https://github.com/ItsKorayYT/NXUnbound/releases/tag/v0.6.0"><img alt="Release: v0.6.0" src="https://img.shields.io/badge/Release-v0.6.0-8B5CF6?style=for-the-badge"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0-only" src="https://img.shields.io/badge/License-GPL--3.0--only-181826?style=for-the-badge&labelColor=0E0E15"></a>
   <img alt="Target: Android ARM64 Vulkan 1.3" src="https://img.shields.io/badge/Android-ARM64%20%C2%B7%20Vulkan%201.3-181826?style=for-the-badge&labelColor=0E0E15">
   <img alt="Desktop: Windows and Linux" src="https://img.shields.io/badge/Desktop-Windows%20%C2%B7%20Linux-181826?style=for-the-badge&labelColor=0E0E15">
@@ -11,11 +11,12 @@
 
 <p align="center">
   Statically rewrites your own legally dumped Nintendo Switch games into standalone native Android apps with Vulkan 1.3 replay.<br>
-  An independent fork of <a href="https://github.com/shirai91/nx2android">nx2android</a> focused on non-root stock ARM Mali compatibility and performance while preserving Adreno and Xclipse support.
+  An independent fork of <a href="https://github.com/shirai91/nx2android">nx2android</a> focused on non-root stock ARM Mali compatibility, performance, and ADB-free Android installation while preserving Adreno and Xclipse support.
 </p>
 
 <p align="center">
-  <a href="https://github.com/ItsKorayYT/NXUnbound/releases/tag/v0.5.0-rc2"><strong>Download v0.5.0-rc2</strong></a> ·
+  <a href="https://github.com/ItsKorayYT/NXUnbound/releases/tag/v0.6.0"><strong>Download v0.6.0</strong></a> ·
+  <a href="docs/ADB_FREE_INSTALL.md"><strong>ADB-Free Install</strong></a> ·
   <a href="docs/COMPATIBILITY_MATRIX.md"><strong>Compatibility Matrix</strong></a> ·
   <a href="docs/TESTED_DEVICES.md">Tested Devices</a> ·
   <a href="packaging/INSTALL.md">Install Guide</a> ·
@@ -28,27 +29,27 @@
   <tr>
     <td width="50%" valign="top">
       <strong>Native ARM64 Execution</strong><br>
-      Rewrites Switch binaries ahead of time and translates NVN shaders to SPIR-V into a standalone Android APK and external data pack.
+      Rewrites Switch binaries ahead of time and translates NVN shaders to SPIR-V into native Android packages.
     </td>
     <td width="50%" valign="top">
-      <strong>Stock ARM Mali Vulkan 1.3</strong><br>
-      Non-root depth-range remapping, GPU compute BC1–BC5/BC7 texture decoding, and low-contention single-queue Mali CSF submission.
+      <strong>ADB-Free Installation</strong><br>
+      Package large games as streamable <code>.nxpack</code> archives (with the offline Android Installer), Standalone APKs for small titles, or standard USB/ADB builds.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>Hardware-Aware Presets</strong><br>
-      Inspects your connected Android GPU and Vulkan driver to suggest Recommended, Performance, or Battery Saver profiles.
+      <strong>Stock ARM Mali Vulkan 1.3</strong><br>
+      Non-root depth-range remapping, GPU compute BC1–BC5/BC7 texture decoding, and low-contention single-queue Mali CSF submission.
     </td>
     <td width="50%" valign="top">
-      <strong>Separated Compatibility Data</strong><br>
-      Keeps physical NXUnbound device tests separate from inherited upstream <code>nx2android</code> profiles and supports data-only updates.
+      <strong>Hardware-Aware Presets</strong><br>
+      Inspects your connected Android GPU and Vulkan driver to suggest Recommended, Performance, or Battery Saver profiles.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <strong>Desktop Studio &amp; Save Manager</strong><br>
-      PySide6 GUI and headless CLI for toolchain setup, game porting, USB installation, verified updates, and Switch-layout save backup.
+      PySide6 GUI and headless CLI for toolchain setup, game porting, verified updates, separated compatibility evidence, and Switch-layout save backup.
     </td>
     <td width="50%" valign="top">
       <strong>Minimal Android Overlay &amp; Diagnostics</strong><br>
@@ -87,12 +88,12 @@ Other ARM Mali GPUs (including Dimensity 7400 Ultra / Mali-G615 MC2), Qualcomm A
 
 ## Getting Started
 
-1. Download the Windows x64 ZIP or Linux x64 AppImage from [Releases](https://github.com/ItsKorayYT/NXUnbound/releases/tag/v0.5.0-rc2) and verify its checksum against `SHA256SUMS.txt`.
-2. Open Setup & Tools to download Android NDK r27c, .NET SDK 10, and `adb`, then select your own `prod.keys`.
-3. Select your legally dumped Switch game folder or merged `.nsp`/`.xci`/`.nsz`/`.xcz` file in Port Game and click Port Game.
-4. Enable USB debugging on your Android device and click Install on Device.
+1. Download the Windows x64 ZIP or Linux x64 AppImage (and optional `NXUnboundInstaller-v0.6.0.apk` for ADB-free phone installs) from [Releases](https://github.com/ItsKorayYT/NXUnbound/releases/tag/v0.6.0) and verify against `SHA256SUMS.txt`.
+2. Open **Setup & Tools** to download Android NDK r27c, .NET SDK 10, and `adb`, then select your own `prod.keys`.
+3. Select your legally dumped Switch game in **Port Game**, choose **NXPack (`.nxpack`)**, **Standalone APK** (small games ≤ 1.77 GiB), or **Standard (APK + Data)**, and click **Port Game**.
+4. Transfer the `.nxpack` file to your Android phone and open it with **NXUnbound Installer** (no USB debugging or ADB required), or install over USB with **Install on Device**.
 
-See [Install Guide](packaging/INSTALL.md) for platform prerequisites (`VC++ Redistributable` on Windows, `glibc 2.34+` on Linux) and everyday options (`--touch`, `--fps60`, `--romfs-at`, `--firmware`, `--shared-font`). To build or run from source (`Python 3.11+`), see [Development Guide](docs/DEVELOPMENT_GUIDE.md).
+See [ADB-Free Install Guide](docs/ADB_FREE_INSTALL.md) and [Install Guide](packaging/INSTALL.md) for packaging limits, scoped-storage handoff details, platform prerequisites (`VC++ Redistributable` on Windows, `glibc 2.34+` on Linux), and CLI options (`--package-format`, `--touch`, `--fps60`, `--romfs-at`). To build or run from source (`Python 3.11+`), see [Development Guide](docs/DEVELOPMENT_GUIDE.md).
 
 ## Games
 
@@ -139,7 +140,8 @@ See [Port Checklist](docs/PORT_CHECKLIST.md) for the broader porting backlog.
 
 ## Documentation
 
-- [Install Guide](packaging/INSTALL.md) · [Release Notes](docs/RELEASE_NOTES.md) · [Changelog](CHANGELOG.md)
+- [Install Guide](packaging/INSTALL.md) · [ADB-Free Install](docs/ADB_FREE_INSTALL.md) · [NXPack Format](docs/NXPACK_FORMAT.md)
+- [Release Notes](docs/RELEASE_NOTES.md) · [Changelog](CHANGELOG.md)
 - [Architecture Summary](docs/ARCHITECTURE_SUMMARY.md) · [Architecture](docs/ARCHITECTURE.md) · [Research](docs/RESEARCH.md)
 - [Compatibility Matrix](docs/COMPATIBILITY_MATRIX.md) · [Tested Devices](docs/TESTED_DEVICES.md) · [Mali Development](docs/MALI_DEVELOPMENT.md)
 - [Development Guide](docs/DEVELOPMENT_GUIDE.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md)

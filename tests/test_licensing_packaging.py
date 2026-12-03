@@ -121,6 +121,14 @@ class LicensingAndPackaging(unittest.TestCase):
                 self.assertRegex(row['sha256'], r'^[0-9a-f]{64}$')
                 self.assertTrue(row['url'].startswith('https://'))
 
+    def test_prebuilt_bootstrap_dex_matches_java_sources(self):
+        from porter import android_dex
+        dex = ROOT / 'nxnative/dm/android/apk/bootstrap.dex'
+        fp_file = ROOT / 'nxnative/dm/android/apk/bootstrap.dex.sha256'
+        self.assertTrue(dex.is_file(), 'missing prebuilt bootstrap.dex')
+        self.assertTrue(fp_file.is_file(), 'missing bootstrap.dex.sha256')
+        self.assertEqual(fp_file.read_text(encoding='utf-8').strip(), android_dex.source_fingerprint())
+
 
 if __name__ == '__main__':
     unittest.main()

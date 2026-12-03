@@ -55,3 +55,19 @@ jobs:
       # one profile is enough: the core is the same for every game, the profile adds only its generated headers
       - run: python nxnative/dm/android/build.py --game 0100F43008C44000 --ndk "$ANDROID_NDK_LATEST_HOME" --out "$RUNNER_TEMP/host-debug" --lib --jobs 4
       - run: python nxnative/dm/android/build.py --game 0100F43008C44000 --ndk "$ANDROID_NDK_LATEST_HOME" --out "$RUNNER_TEMP/host-release" --lib --release --jobs 4
+
+  android-installer:
+    name: android bootstrap dex & installer apk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - run: python -m pip install -r requirements.txt
+      - name: Compile bootstrap.dex and build + verify NXUnbound Installer APK
+        run: |
+          python -c "from pathlib import Path; from porter import android_dex; android_dex.compile_dex(Path('$RUNNER_TEMP/bootstrap.dex'))"
+          python android/installer/build_installer.py -o "$RUNNER_TEMP/NXUnboundInstaller.apk" --key "$RUNNER_TEMP/ci-key.json"
+          APKSIGNER="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --verbose "$RUNNER_TEMP/NXUnboundInstaller.apk"

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.nxunbound.installer"
+    android:versionCode="600"
+    android:versionName="0.6.0">
+
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
+
+    <!-- Official Android package installation permission (user-confirmed via PackageInstaller). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Narrowly scoped package visibility for NXUnbound-generated games only (no QUERY_ALL_PACKAGES). -->
+    <queries>
+        <intent>
+            <action android:name="org.nxunbound.action.IMPORT_NXPACK" />
+            <data android:scheme="content" android:mimeType="*/*" />
+        </intent>
+    </queries>
+
+    <application
+        android:label="NXUnbound Installer"
+        android:icon="@drawable/ic_launcher"
+        android:allowBackup="false"
+        android:theme="@style/Theme.NXUnboundInstaller">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:mimeType="application/octet-stream" />
+                <data android:scheme="content" android:mimeType="application/x-nxpack" />
+                <data android:scheme="content" android:mimeType="*/*" android:pathPattern=".*\\.nxpack" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/x-nxpack" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".InstallResultReceiver"
+            android:exported="false" />
+
+        <!-- Narrowly scoped, token-authenticated proxy provider for handing a selected NXPack URI
+             read-only to the matching signed target game package. Never exposes arbitrary files. -->
+        <provider
+            android:name=".NxPackBridgeProvider"
+            android:authorities="org.nxunbound.installer.nxpack"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

@@ -131,6 +131,7 @@ class PortTab(QWidget):
         self.win, self.info, self.result, self.items, self.t0 = win, None, None, {}, 0
         self.cancelled = False
         self._preset = 'recommended'
+        self._package_format = 'nxpack'
         self._rec = None
         self._recommendation_request = 0
         self._applying_rec = False
@@ -268,6 +269,38 @@ class PortTab(QWidget):
         core_grid.addWidget(QLabel('Device'), 1, 2)
         core_grid.addWidget(dev, 1, 3)
         opt_lay.addLayout(core_grid)
+
+        # ---- Packaging Format Selector (ADB-Free NXPack / Standalone APK / Standard) ----
+        pkg_hdr = QHBoxLayout()
+        pkg_hdr.setSpacing(8)
+        pkg_hdr.addWidget(QLabel('Package format'))
+        self._fmt_pills = {}
+        for key, label in (
+            ('nxpack', 'NXPack (.nxpack)'),
+            ('standalone', 'Standalone APK (.apk)'),
+            ('standard', 'Standard (APK + Data)'),
+        ):
+            b = QPushButton(label)
+            b.setProperty('variant', 'pill')
+            b.setCheckable(True)
+            b.setChecked(key == self._package_format)
+            b.clicked.connect(lambda _=False, k=key: self.select_package_format(k))
+            self._fmt_pills[key] = b
+            pkg_hdr.addWidget(b)
+        pkg_hdr.addStretch(1)
+        opt_lay.addLayout(pkg_hdr)
+
+        fmt_well = QFrame()
+        fmt_well.setProperty('well', True)
+        fw_lay = QVBoxLayout(fmt_well)
+        fw_lay.setContentsMargins(12, 8, 12, 8)
+        self.fmt_info = QLabel()
+        self.fmt_info.setWordWrap(True)
+        self.fmt_info.setTextFormat(Qt.RichText)
+        fw_lay.addWidget(self.fmt_info)
+        opt_lay.addWidget(fmt_well)
+        self.install.setEnabled(self._package_format != 'nxpack')
+        self._refresh_package_format_info()
 
         # Runtime performance tuning row (populated by presets or manual Custom overrides)
         tune_row = QHBoxLayout()
@@ -490,6 +523,45 @@ class PortTab(QWidget):
         self.adv_box.setVisible(on)
         self.adv_toggle.setText(('−' if on else '+') + '  Advanced options')
 
+    def select_package_format(self, fmt):
+        self._package_format = fmt
+        for k, b in self._fmt_pills.items():
+            b.setChecked(k == fmt)
+        if fmt == 'nxpack':
+            self.install.setChecked(False)
+            self.install.setEnabled(False)
+        else:
+            self.install.setEnabled(True)
+        self._refresh_package_format_info()
+        self.update_port_button()
+
+    def _refresh_package_format_info(self):
+        descs = {
+            'nxpack': ('NXPack (.nxpack) — Recommended ADB-free package',
+                       'Creates one verified archive (supports >4 GB) containing the signed APK, artwork, and game data. Copy to your phone and open with NXUnbound Installer — no ADB, USB debugging, or root.'),
+            'standalone': ('Standalone APK (.apk) — Self-contained single APK',
+                           'Embeds game data directly inside the APK and prepares it automatically on first launch. No separate installer app or data folder required (limited to ~1.77 GB by Android APK limits).'),
+            'standard': ('Standard (APK + Data) — Traditional ADB / manual folder',
+                         'Outputs a separate .apk and -data folder for installing over USB/ADB with Install on Device or --romfs-at.'),
+        }
+        title, desc = descs[self._package_format]
+        lines = [
+            f'<b style="color:{COLORS["text"]}">{html.escape(title)}</b><br>'
+            f'<span style="color:{COLORS["text_secondary"]}; font-size:12px;">{html.escape(desc)}</span>'
+        ]
+        ests = (self.info or {}).get('packaging_estimates') or {}
+        est = ests.get(self._package_format)
+        if est:
+            lines.append(
+                f'<span style="color:{COLORS["accent_soft"]}; font-size:12px;">'
+                f'Estimated output: <b>{size(est["estimated_output_bytes"])}</b> · '
+                f'Device free space needed during install: <b>{size(est["device_temp_bytes"])}</b> · '
+                f'Final on-device footprint: <b>{size(est["device_final_bytes"])}</b></span>'
+            )
+            if est.get('warning'):
+                lines.append(f'<span style="color:{COLORS["warn"]}; font-size:12px;"><b>Warning:</b> {html.escape(est["warning"])}</span>')
+        self.fmt_info.setText('<br>'.join(lines))
+
     def copy_log(self):
         QApplication.clipboard().setText(self.log.toPlainText())
         self.step.setText('Build log copied to clipboard.')
@@ -701,12 +773,19 @@ class PortTab(QWidget):
         self.card.setText('<br>'.join(rows))
         self.app_name.setPlaceholderText(info.get('name') or 'Automatic (game title)')
         self.package.setPlaceholderText(a.get('package') or 'Profile default')
+        self._refresh_package_format_info()
         self.update_port_button()
         self.refresh_recommendation()
 
     def update_port_button(self):
         i = self.info or {}
-        self.port_btn.setEnabled(bool(i.get('supported') or (i.get('experimental') and self.experimental.isChecked())) and not self.porter.running())
+        est = ((i.get('packaging_estimates') or {}).get(self._package_format) or {})
+        fmt_ok = est.get('supported', True)
+        self.port_btn.setEnabled(
+            bool(i.get('supported') or (i.get('experimental') and self.experimental.isChecked()))
+            and fmt_ok
+            and not self.porter.running()
+        )
 
     def refresh_devices(self):
         cur = self.device.currentData() or config.load().get('device')
@@ -736,7 +815,7 @@ class PortTab(QWidget):
             if self.win:
                 self.win.tabs.setCurrentIndex(1)
             return
-        args = ['port', self.folder.text().strip(), '--progress', 'json']
+        args = ['port', self.folder.text().strip(), '--progress', 'json', '--package-format', self._package_format]
         if self.app_name.text().strip():
             args += ['--app-name', self.app_name.text().strip()]
         if self.language.currentData():
@@ -890,7 +969,11 @@ class PortTab(QWidget):
             self.prog.setValue(1000)
             if self.result:
                 self.open_btn.setEnabled(True)
-                self.inst_btn.setEnabled(True)
+                self.inst_btn.setEnabled(self.result.get('package_format', 'standard') == 'standard')
+                if self.result.get('nxpack'):
+                    self.step.setText(f'Created {Path(self.result["nxpack"]).name} in {took} — copy to Android and open with NXUnbound Installer.')
+                elif self.result.get('package_format') == 'standalone' and self.result.get('apk'):
+                    self.step.setText(f'Created standalone APK {Path(self.result["apk"]).name} in {took} — copy to Android and tap to install.')
         else:
             self.step.setText('Cancelled.' if self.cancelled or code == 130 else f'Failed after {took} — inspect the log below for details.')
             self.prog.setRange(0, 1000)
@@ -898,7 +981,9 @@ class PortTab(QWidget):
 
     def open_out(self):
         if self.result:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(self.result['apk']).parent)))
+            target = self.result.get('nxpack') or self.result.get('apk')
+            if target:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(target).parent)))
 
 
 # ---------------- Setup & Tools ----------------

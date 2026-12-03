@@ -7,7 +7,7 @@ import hashlib, importlib.util, json, os, re, shlex, shutil, sys, time, tracebac
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from porter import config, datapack, dumps, fpslocker, install, paths, profiles, product_cache, romfs_pack, toolchain
+from porter import android_dex, config, datapack, dumps, fpslocker, install, nxpack, paths, profiles, product_cache, romfs_pack, toolchain
 from porter.adb import NO_ADB, Adb, AdbError
 from porter.paths import DM, NXNATIVE
 from porter.upstream import BuildError, PROG, android_profile, game, nacp, nsp, profile_guess, say, trinity, uepak
@@ -81,6 +81,7 @@ class Options:
     mode: str = 'auto'                 # render mode override for settings.txt: auto | docked | handheld
     fps_pin: int = 0                   # optional governor pin in env.txt (DM_FPS_PIN): 0 (adaptive) | 30 | 40 | 60
     super_res: str = 'auto'            # optional SGSR 1.0 upscaling in settings.txt: auto | on | off
+    package_format: str = 'standard'   # output packaging mode: nxpack | standalone | standard
     jobs: int = field(default_factory=lambda: os.cpu_count() or 8)
 
     @classmethod
@@ -221,9 +222,13 @@ def inspect(folder, keys=None):
     app, fam = nsp.scan_nsps(p if p.is_dir() else p.parent, dumps.EXTS, keys or config.load().get('keys'), only=None if p.is_dir() else p)
     g, ap = profiles.by_title(app)
     files = [fam['base'], *(p for _, p in fam['updates']), *(p for _, _, p in fam['dlc'])]
+    raw_dump_bytes = sum(p.stat().st_size for p in files if p.is_file())
+    est_data_bytes = int(raw_dump_bytes * 1.15) if any(dumps.compressed(p) for p in files) else raw_dump_bytes
     info = dict(title_id=f'{app:016X}', base=fam['base'].name, updates=[{'version': f'v{v}' if v is not None else None, 'file': p.name} for v, p in fam['updates']],
                 dlc=[{'title_id': f'{t:016X}', 'file': p.name} for t, _, p in fam['dlc']], profile=None, android=None, versions=[], pack=None, supported=False, reason='',
-                compressed=[p.name for p in files if dumps.compressed(p)])   # NSZ / XCZ: decompressed during the port into the build folder's tmp/, deleted once extracted
+                compressed=[p.name for p in files if dumps.compressed(p)],   # NSZ / XCZ: decompressed during the port into the build folder's tmp/, deleted once extracted
+                dump_bytes=raw_dump_bytes,
+                packaging_estimates=nxpack.estimate_packaging(est_data_bytes))
     info['experimental'] = not (g and ap)   # a port can still be tried: porter port --experimental
     if not g:
         info['reason'] = f'no game profile for {app:016X}: this game is not supported yet (an experimental port surveys it and guesses a profile; it may not start)'
@@ -271,6 +276,10 @@ class Port:
             o.dump, o.folder = o.folder, o.folder.parent
         elif not o.folder.is_dir(): raise BuildError(f'not a folder: {o.folder}')
         version_code('v0', o.vercode_offset); alias_headroom_gb(o.alias_headroom)   # an offset or headroom out of range fails now, not after the shaders
+        if o.package_format not in nxpack.PACKAGE_FORMATS:
+            raise BuildError(f'unknown --package-format {o.package_format!r}: choose one of {", ".join(nxpack.PACKAGE_FORMATS)}')
+        if o.package_format == 'nxpack' and o.install:
+            raise BuildError('--package-format nxpack creates a single ADB-free .nxpack file; transfer it to Android and open with NXUnbound Installer (or use --package-format standard with --install)')
         self.driver_system = str(o.vulkan_driver) == 'system'   # --vulkan-driver system: the device's driver even when the profile asks for Turnip
         if self.driver_system: o.vulkan_driver = None
         if o.vulkan_driver:
@@ -296,7 +305,8 @@ class Port:
 
         try:
             self.inputs()
-            PROG.plan(1 + len(self.versions) + bool(self.fam['dlc']) + bool(o.firmware and self.ap.sysdata) + bool(o.fps60) + 6 + bool(o.install))   # nx_extract, the versions, the DLC, the system data, 60 fps, rewrite / split / Vulkan shaders / host / APK / data, install (unpack adds its own)
+            extra_stages = 1 if o.package_format == 'nxpack' else 0
+            PROG.plan(1 + len(self.versions) + bool(self.fam['dlc']) + bool(o.firmware and self.ap.sysdata) + bool(o.fps60) + 6 + extra_stages + bool(o.install))
             self.extract()
         finally: self.drop_unpacked()   # a failed run leaves no decompressed dumps behind either
         self.check_graphics()
@@ -305,13 +315,28 @@ class Port:
         self.pull_captures()
         self.shaders()
         self.host()
-        self.apk()
-        self.data()
-        if o.install: self.install()
+        if o.package_format == 'standalone':
+            self.data(out_dir=self.aw / 'standalone_data')
+            self.apk(standalone=True)
+            if o.install:
+                self.install_standalone()
+        elif o.package_format == 'nxpack':
+            self.apk(out_path=self.aw / f'{app_stem(self.g, self.app_name)}.apk')
+            self.data(out_dir=self.aw / f'{app_stem(self.g, self.app_name)}-data')
+            self.package_nxpack()
+        else:
+            self.apk()
+            self.data()
+            if o.install: self.install()
         nsp.rmtree(self.work / 'tmp')
         self.result.update(title_id=self.g.id, name=self.app_name, package=self.package, version=self.pkg_ver, display=self.display, language=self.lang,
-                           status=self.ap.status, derived=bool(self.derived), installed=bool(o.install))
-        say(f'done: {self.result["apk"]} and {self.result["data"]}')
+                           status=self.ap.status, derived=bool(self.derived), installed=bool(o.install), package_format=o.package_format)
+        if o.package_format == 'nxpack':
+            say(f'done: {self.result["nxpack"]}')
+        elif o.package_format == 'standalone':
+            say(f'done: {self.result["apk"]} (standalone APK)')
+        else:
+            say(f'done: {self.result["apk"]} and {self.result["data"]}')
         if self.derived: say(f'[RED] {self.derived}: the port is built from a derived profile and may not run as the profile\'s tested version does'
                              + (f'; {self.derived_mem}' if self.derived_mem else ''))
         for x in self.lost: say(f'[RED] {x}')
@@ -1052,27 +1077,73 @@ class Port:
         self.profile_h = hashlib.sha256(ph.read_bytes()).hexdigest() if ph.is_file() else None
         PROG.end(f'{self.so.stat().st_size / 2**20:.1f} MB')
 
-    # ---- apk: the host as a NativeActivity app, signed with the player's key ----
-    def apk(self):
-        PROG.stage('APK')
+    # ---- apk: the host as a NativeActivity app (with shared BootstrapActivity), signed with the player's key ----
+    def apk(self, out_path=None, standalone=False):
+        PROG.stage('APK', step='standalone preflight' if standalone else '')
         stem = app_stem(self.g, self.app_name)
-        self.apk_path = self.o.out / f'{stem}.apk'; self.o.out.mkdir(parents=True, exist_ok=True)
+        self.apk_path = Path(out_path) if out_path else (self.o.out / f'{stem}.apk')
+        self.apk_path.parent.mkdir(parents=True, exist_ok=True)
         icon = self.icon()
         code = version_code(self.pkg_ver, self.o.vercode_offset)
+        self.apk_version_code = code
         if self.o.vercode_offset: say(f'versionCode {code} ({self.pkg_ver} + 1 + offset {self.o.vercode_offset})')
-        external = self.external_activity() if self.o.external_display or self.o.native_keyboard else []
+        bootstrap_args = self.bootstrap_activity_args()
         driver = self.o.vulkan_driver
         if driver and driver.name != driver_lib_name(driver):   # packed under a lib*.so name (driver_lib_name), copied beside the host library
             driver = self.so.parent / driver_lib_name(driver); shutil.copyfile(self.o.vulkan_driver, driver)
             say(f'--vulkan-driver: {self.o.vulkan_driver.name} is packed as {driver.name} (Android extracts only lib*.so libraries)')
+        embedded_args = []
+        if standalone:
+            if not bootstrap_args:
+                raise BuildError('Standalone APK mode requires BootstrapActivity DEX (bootstrap.dex or Android SDK/javac).')
+            try:
+                base_est = self.so.stat().st_size + (12 << 20)
+                nxpack.preflight_standalone_apk(self.data_path, apk_base_bytes=base_est)
+            except nxpack.NxPackError as e:
+                raise BuildError(str(e)) from e
+            # Ensure signing key exists so we can record exact signer_sha256 in the embedded manifest
+            key_path = paths.signing_key()
+            if not key_path.is_file():
+                apk_dir = str(DM / 'android/apk')
+                if apk_dir not in sys.path:
+                    sys.path.insert(0, apk_dir)
+                import apksign
+                k = apksign.gen_key(); crt = apksign.cert(k)
+                key_path.write_text(json.dumps({**{a: str(v) for a, v in k.items()}, 'cert': crt.hex()}), encoding='utf-8')
+            signer_sha = hashlib.sha256(bytes.fromhex(json.loads(key_path.read_text(encoding='utf-8'))['cert'])).hexdigest()
+            emb_manifest = self.aw / 'standalone_embedded_manifest.json'
+            PROG.set(step='hashing embedded game data', done=0, total=1, unit='B')
+            nxpack.build_embedded_manifest(
+                self.data_path, package=self.package, title_id=self.g.id, name=self.app_name,
+                game_version=self.pkg_ver, display_version=self.display, version_code=code,
+                signer_sha256=signer_sha, out_manifest_path=emb_manifest,
+                progress=lambda d, t: PROG.set(step='hashing embedded game data', done=d, total=t, unit='B'),
+            )
+            PROG.set(step='streaming standalone APK')
+            embedded_args = [
+                '--asset', f'nxpack_embedded/manifest.json={emb_manifest}',
+                '--asset-dir', f'nxpack_embedded/data={self.data_path}',
+                '--max-bytes', str(nxpack.STANDALONE_APK_MAX_BYTES),
+            ]
         nsp.run([PY, DM / 'android/apk/mkapk.py', self.so, self.apk_path, paths.signing_key(), '--package', self.package, '--label', self.app_name, '--lib', 'dmhost',
                  '--version-code', str(code), '--version-name', self.display]
-                + (['--landscape'] if self.ap.landscape else []) + icon + self.theme() + self.ui_font() + external + ([] if self.o.debug else ['--release'])
+                + (['--landscape'] if self.ap.landscape else []) + icon + self.theme() + self.ui_font() + bootstrap_args + embedded_args + ([] if self.o.debug else ['--release'])
                 + (['--game-mode-performance'] if getattr(self, 'gl', None) is False else [])   # only NVN implements the mode's pacing policy; GL keeps OEM interventions
                 + [a for f in ([driver] + [self.so.parent / n for n in ADRENOTOOLS_LIBS] if driver else []) for a in ('--extra-so', str(f))],
                 self.logs / 'android_apk.log', env=self.env)
         self.result['apk'] = str(self.apk_path)
         PROG.end(f'{self.apk_path.name}, {self.apk_path.stat().st_size / 2**20:.1f} MB')
+
+    def bootstrap_activity_args(self):
+        """Return mkapk.py DEX/activity arguments combining shared BootstrapActivity with the chosen host Activity."""
+        if self.o.external_display or self.o.native_keyboard:
+            ext = self.external_activity()
+            return ext + ['--bootstrap-activity', 'org.nx2a.BootstrapActivity']
+        try:
+            dex = android_dex.ensure_bootstrap_dex(log_path=self.logs / 'android_bootstrap_dex.log')
+            return ['--dex', dex, '--activity', 'android.app.NativeActivity', '--bootstrap-activity', 'org.nx2a.BootstrapActivity']
+        except RuntimeError:
+            return []
 
     def external_activity(self):
         javac = shutil.which('javac')
@@ -1121,12 +1192,12 @@ class Port:
         return ['--icon', plain, '--icon-fg', fg, '--icon-bg', bg]
 
     # ---- data: the files the app reads from its files folder ----
-    def data(self):
+    def data(self, out_dir=None):
         PROG.stage('data pack', step='button-icon font')
         font_env, font_files = self.button_font()
         if self.o.shared_font:   # the host serves it for every shared-font type but the button icons (hle_sdk16.c font_get)
             font_env, font_files = font_env + [f'DM_SHARED_FONT={datapack.files_folder(self.package)}/standard.ttf'], {**font_files, 'standard.ttf': self.o.shared_font}
-        dst = self.o.out / f'{app_stem(self.g, self.app_name)}-data'
+        dst = Path(out_dir) if out_dir else (self.o.out / f'{app_stem(self.g, self.app_name)}-data')
         romfs, zenv = self.game / 'RomFS', []
         if self.ap.romfs_zstd and romfs.is_dir():   # android.tsv romfs zstd: packed copies of the files that compress, made once into the build folder; the rest stay links to the extraction
             PROG.set(step='compressing the RomFS', done=0, total=1, unit='B')
@@ -1179,6 +1250,29 @@ class Port:
             nsp.run([PY, DM / 'tools/make_ext_font.py', ttf, letters], self.logs / 'make_ext_font.log', env=self.env)
             kf.write_text(f'{key}\n')
         return [f'DM_SHARED_FONT_EXT={datapack.files_folder(self.package)}/nintendo_ext.ttf'], {'nintendo_ext.ttf': ttf}
+
+    def package_nxpack(self):
+        PROG.stage('NXPack', step='streaming archive', done=0, total=1, unit='B')
+        stem = app_stem(self.g, self.app_name)
+        out_file = self.o.out / f'{stem}{nxpack.EXT}'
+        art = self.aw / 'icon.png'
+        res = nxpack.create_nxpack(
+            out_file, apk_path=self.apk_path, data_dir=self.data_path,
+            version_code=getattr(self, 'apk_version_code', version_code(self.pkg_ver, self.o.vercode_offset)),
+            artwork_path=art if art.is_file() else None,
+            progress=lambda d, t: PROG.set(step='streaming archive', done=d, total=t, unit='B'),
+        )
+        self.nxpack_path = out_file
+        self.result['nxpack'] = str(out_file)
+        self.result['nxpack_size'] = res['size']
+        PROG.end(f'{out_file.name}, {res["size"] / 2**30:.2f} GB' if res['size'] >= 2**30 else f'{out_file.name}, {res["size"] / 2**20:.1f} MB')
+
+    def install_standalone(self):
+        PROG.stage('install', step='installing standalone APK over adb')
+        adb = Adb(self.tools['adb'], self.o.device or self.cfg.get('device'), log=say)
+        adb.pick()
+        adb.install(self.apk_path, replace_signer=False)
+        PROG.end(f'{self.apk_path.name} installed (launches setup on first run)')
 
     # ---- install (optional) ----
     def install(self):
