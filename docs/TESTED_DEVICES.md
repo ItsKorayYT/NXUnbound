@@ -6,7 +6,7 @@ This page records physical Android hardware validated directly by **NXUnbound**,
 
 ## 1. NXUnbound-Verified Reference Hardware (Stock ARM Mali)
 
-At `v0.5.0-rc1`, the **only** device physically verified by NXUnbound is:
+At `v0.5.0-rc2`, the **only** device physically verified by NXUnbound is:
 
 | Field | Specification |
 |---|---|
