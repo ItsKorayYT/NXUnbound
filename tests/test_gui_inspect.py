@@ -162,4 +162,32 @@ class SdCardWarning(unittest.TestCase):
         self.assertTrue(tab.romfs_sd_warn.isHidden())
 
 
+@unittest.skipIf(QApplication is None, 'PySide6 is needed for the GUI tests')
+class PerformancePresets(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_only_recommended_and_custom_presets_and_advanced_visibility(self):
+        with patch.object(PortTab, 'refresh_devices'), patch.object(PortTab, 'refresh_recommendation'):
+            tab = PortTab(None)
+        self.addCleanup(tab.deleteLater)
+        self.assertEqual(list(tab._preset_pills.keys()), ['recommended', 'custom'])
+        self.assertTrue(tab._preset_pills['recommended'].isChecked())
+        self.assertTrue(tab.adv_box.isHidden())
+        self.assertTrue(tab.apply_rec_btn.isHidden())
+
+        with patch.object(tab, 'refresh_recommendation'):
+            tab.select_preset('custom')
+        self.assertTrue(tab._preset_pills['custom'].isChecked())
+        self.assertFalse(tab.adv_box.isHidden())
+        self.assertFalse(tab.apply_rec_btn.isHidden())
+
+        with patch.object(tab, 'refresh_recommendation'):
+            tab.select_preset('recommended')
+        self.assertTrue(tab._preset_pills['recommended'].isChecked())
+        self.assertTrue(tab.adv_box.isHidden())
+        self.assertTrue(tab.apply_rec_btn.isHidden())
+
+
 if __name__ == '__main__': unittest.main()

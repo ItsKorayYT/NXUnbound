@@ -50,9 +50,10 @@ class Adb:
 
     def run(self, *a, timeout=None, check=True, retries=3):
         err = ''
+        flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         for attempt in range(retries):
             try:
-                r = subprocess.run(self.cmd(*a), capture_output=True, text=True, errors='replace', timeout=timeout or self.timeout, env=self.env)
+                r = subprocess.run(self.cmd(*a), capture_output=True, text=True, errors='replace', timeout=timeout or self.timeout, env=self.env, creationflags=flags)
                 if r.returncode == 0 or not check: return r.stdout
                 err = (r.stderr.strip() or r.stdout.strip())[-400:]   # adb's reason is on stderr; stdout has the files that went
                 if a and a[0] == 'install': break   # an install failure is an answer, not a dropped link
@@ -60,7 +61,7 @@ class Adb:
             except OSError as e: raise AdbError(f'cannot run adb ({self.exe}): {e}') from e   # adb removed or moved: no retry brings it back
             if attempt + 1 < retries:
                 self.log(f'adb {a[0]} failed ({err}), retry {attempt + 1}')
-                try: subprocess.run(self.cmd('wait-for-device'), timeout=300, env=self.env)
+                try: subprocess.run(self.cmd('wait-for-device'), timeout=300, env=self.env, creationflags=flags)
                 except subprocess.TimeoutExpired: raise AdbError(f'adb {a[0]} failed ({err}) and the device did not come back within 300 s') from None
                 time.sleep(2)
         raise AdbError(f'adb {a[0]}: {err}')
@@ -70,7 +71,7 @@ class Adb:
     # ---- devices ----
     def devices(self):
         """[(serial, state, description)] of every device adb sees"""
-        try: out = subprocess.run([self.exe, 'devices', '-l'], capture_output=True, text=True, errors='replace', timeout=30, env=self.env).stdout
+        try: out = subprocess.run([self.exe, 'devices', '-l'], capture_output=True, text=True, errors='replace', timeout=30, env=self.env, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
         except OSError as e: raise AdbError(f'cannot run adb ({self.exe}): {e}') from e
         except subprocess.TimeoutExpired: raise AdbError('adb devices: timed out after 30 s') from None
         rows = []

@@ -57,7 +57,7 @@ class Porter(QObject):
 
     def cancel(self):
         if not self.running(): return
-        if os.name == 'nt': subprocess.run(['taskkill', '/T', '/F', '/PID', str(self.p.processId())], capture_output=True)
+        if os.name == 'nt': subprocess.run(['taskkill', '/T', '/F', '/PID', str(self.p.processId())], capture_output=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         else: os.killpg(self.p.processId(), signal.SIGKILL)
 
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# NXUnbound desktop application: modern dark-first UI over the headless `porter` pipeline.
+# NXUnbound desktop application: Qt interface for the headless `porter` pipeline.
 #   Port Game     pick a Switch game folder or dump (porter inspect), configure options, build & install (porter port --progress json)
 #   Setup & Tools inspect required toolchains (porter doctor), one-click tool downloads (porter tools --download), and saved settings (porter.config)
 #   Game Library  searchable catalog of supported Android profiles (porter profiles --json)
@@ -8,14 +8,14 @@ import html, os, time
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit,
-                               QProgressBar, QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget,
+                               QProgressBar, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget,
                                QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from porter import __version__, config
-from gui.dialogs import GameDetailDialog, UpdateDialog
+from gui.dialogs import GameDetailDialog, InstallerDialog, UpdateDialog
 from gui.runner import Porter, call_json
 from gui.theme import COLORS, STATUS_COLOUR, apply_theme
 
@@ -68,9 +68,85 @@ def make_page_header(title, subtitle):
 
 
 def section_label(text):
-    lbl = QLabel(text.upper())
+    lbl = QLabel(text)
     lbl.setObjectName('SectionTitle')
     return lbl
+
+
+# Line icons share a 24-unit grid so the sidebar stays legible at small sizes.
+def line_icon(name, color, size=20):
+    contours = {
+        'port': [[(4, 17), (4, 5), (6, 3), (16, 3), (20, 7), (20, 21), (8, 21), (4, 17)],
+                 [(8, 6), (14, 6), (16, 8), (16, 12), (8, 12), (8, 6)],
+                 [(10, 17), (10, 20)], [(13, 17), (13, 20)], [(16, 17), (16, 20)]],
+        'setup': [[(3, 7), (8, 7)], [(13, 7), (21, 7)], [(8, 4), (13, 4), (13, 10), (8, 10), (8, 4)],
+                  [(3, 17), (13, 17)], [(18, 17), (21, 17)], [(13, 14), (18, 14), (18, 20), (13, 20), (13, 14)]],
+        'library': [[(4, 4), (8, 4), (8, 20), (4, 20), (4, 4)], [(12, 4), (12, 20)], [(16, 5), (20, 19)]],
+        'saves': [[(3, 8), (21, 8), (21, 4), (3, 4), (3, 8)], [(5, 8), (5, 20), (19, 20), (19, 8)], [(10, 12), (14, 12)]],
+        'diagnostics': [[(2, 13), (7, 13), (10, 5), (14, 19), (17, 11), (22, 11)]],
+    }
+    pixmap = QPixmap(size * 2, size * 2)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.scale(size * 2 / 24, size * 2 / 24)
+    painter.setPen(QPen(QColor(color), 1.65, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    for points in contours[name]:
+        path = QPainterPath()
+        path.moveTo(*points[0])
+        for point in points[1:]:
+            path.lineTo(*point)
+        painter.drawPath(path)
+    painter.end()
+    pixmap.setDevicePixelRatio(2)
+    return pixmap
+
+
+class PackageChoice(QRadioButton):
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+
+class GameSourceCard(QFrame):
+    def __init__(self, choose):
+        super().__init__()
+        self.choose = choose
+        self.setObjectName('SourceCard')
+        self.setAcceptDrops(True)
+
+    def set_dragging(self, active):
+        self.setProperty('dragging', active)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+    def dragEnterEvent(self, event):
+        urls = event.mimeData().urls()
+        if len(urls) == 1 and urls[0].isLocalFile():
+            path = Path(urls[0].toLocalFile())
+            if path.is_dir() or path.suffix.lower() in {'.nsp', '.xci', '.nsz', '.xcz'}:
+                self.set_dragging(True)
+                event.acceptProposedAction()
+
+    def dragLeaveEvent(self, event):
+        self.set_dragging(False)
+        event.accept()
+
+    def dropEvent(self, event):
+        self.set_dragging(False)
+        self.choose(event.mimeData().urls()[0].toLocalFile())
+        event.acceptProposedAction()
+
+
+def disclosure(layout, label, content):
+    button = QPushButton('+  ' + label)
+    button.setProperty('variant', 'disclosure')
+    button.setCheckable(True)
+    content.hide()
+    button.toggled.connect(content.setVisible)
+    button.toggled.connect(lambda on: button.setText(('−  ' if on else '+  ') + label))
+    layout.addWidget(button)
+    layout.addWidget(content)
 
 
 def path_row(edit, pick, pick2=None, label2=None):
@@ -89,7 +165,7 @@ def path_row(edit, pick, pick2=None, label2=None):
     return w
 
 
-def with_info(field, tip):
+def with_info(field, tip, expand=False):
     w = QWidget()
     h = QHBoxLayout(w)
     h.setContentsMargins(0, 0, 0, 0)
@@ -104,9 +180,10 @@ def with_info(field, tip):
     badge.setCursor(Qt.WhatsThisCursor)
     badge.setToolTip(tip)
     field.setToolTip(tip)
-    h.addWidget(field)
+    h.addWidget(field, 1 if expand else 0)
     h.addWidget(badge)
-    h.addStretch(1)
+    if not expand:
+        h.addStretch(1)
     return w
 
 
@@ -133,6 +210,7 @@ class PortTab(QWidget):
         self._preset = 'recommended'
         self._package_format = 'nxpack'
         self._rec = None
+        self._recommended_rec = None
         self._recommendation_request = 0
         self._applying_rec = False
         self.porter = Porter(self)
@@ -151,86 +229,84 @@ class PortTab(QWidget):
         outer.setContentsMargins(24, 18, 24, 18)
         outer.setSpacing(12)
         outer.addWidget(make_page_header(
-            'Port Game',
-            'Select your Switch game dump, apply hardware-aware recommended settings, and package a native Android APK + data pack.',
+            'Build a game',
+            'Turn your Switch game files into an Android package.',
         ))
 
         # ---- 1. Source Game Card ----
-        src_card, src_lay = make_card(pad=14, spacing=8)
-        src_lay.addWidget(section_label('Source Game'))
+        src_card = GameSourceCard(self.choose_source)
+        src_lay = QVBoxLayout(src_card)
+        src_lay.setContentsMargins(18, 16, 18, 16)
+        src_lay.setSpacing(12)
+        src_header = QHBoxLayout()
+        symbol = QLabel()
+        symbol.setObjectName('SourceIcon')
+        symbol.setFixedSize(44, 44)
+        symbol.setAlignment(Qt.AlignCenter)
+        symbol.setPixmap(line_icon('port', COLORS['accent_soft'], 28))
+        src_header.setSpacing(12)
+        src_header.addWidget(symbol)
+        title = QLabel('Choose your game')
+        title.setObjectName('SourceTitle')
+        source_labels = QVBoxLayout()
+        source_labels.setSpacing(2)
+        source_labels.addWidget(title)
+        hint = QLabel('Drop a game folder or an NSP, XCI, NSZ or XCZ file here.')
+        hint.setObjectName('MutedHint')
+        source_labels.addWidget(hint)
+        src_header.addLayout(source_labels, 1)
+        src_lay.addLayout(src_header)
+        source_row = QHBoxLayout()
         self.folder = QLineEdit()
-        self.folder.setPlaceholderText('Select a game folder or single merged dump (.nsp, .xci, .nsz, .xcz)…')
+        self.folder.setPlaceholderText('Game file or folder path')
+        self.folder.setAccessibleName('Game file or folder path')
+        self.folder.setAcceptDrops(False)
         self.folder.editingFinished.connect(self.inspect)
-        src_lay.addWidget(path_row(self.folder, self.pick_folder, self.pick_dump, 'Select File…'))
-
-        card_well = QFrame()
-        card_well.setProperty('well', True)
-        cw_lay = QVBoxLayout(card_well)
-        cw_lay.setContentsMargins(12, 10, 12, 10)
-        self.card = QLabel(
-            f'<span style="color:{COLORS["text_secondary"]}">Choose a game folder or dump file above to inspect its title ID, updates, DLC, and Android compatibility.</span>'
-        )
+        self.folder.textEdited.connect(self.source_edited)
+        source_row.addWidget(self.folder, 1)
+        for label, action in [('Choose file…', self.pick_dump), ('Choose folder…', self.pick_folder)]:
+            button = QPushButton(label)
+            button.clicked.connect(action)
+            source_row.addWidget(button)
+        src_lay.addLayout(source_row)
+        self.card = QLabel()
         self.card.setWordWrap(True)
         self.card.setTextFormat(Qt.RichText)
-        self.card.setMinimumHeight(40)
-        cw_lay.addWidget(self.card)
-        src_lay.addWidget(card_well)
+        self.card.hide()
+        src_lay.addWidget(self.card)
         outer.addWidget(src_card)
 
-        # ---- 2. Hardware-Aware Recommended Configuration Card ----
-        rec_card, rec_lay = make_card(pad=14, spacing=9)
-        rec_hdr = QHBoxLayout()
-        rec_hdr.setSpacing(10)
-        rec_hdr.addWidget(section_label('Recommended Configuration'))
-        rec_hdr.addStretch(1)
-        self.hw_badge = QLabel(f'<span style="color:{COLORS["text_secondary"]}">Device: checking ADB…</span>')
-        self.hw_badge.setTextFormat(Qt.RichText)
-        self.detect_btn = QPushButton('Detect Device')
-        self.detect_btn.clicked.connect(self.detect_device)
-        rec_hdr.addWidget(self.hw_badge)
-        rec_hdr.addWidget(self.detect_btn)
-        rec_lay.addLayout(rec_hdr)
+        # ---- 2. Package & Output Card (essential build options directly visible) ----
+        opt_card, opt_lay = make_card(pad=18, spacing=12)
+        opt_lay.addWidget(section_label('Package & output'))
 
-        preset_row = QHBoxLayout()
-        preset_row.setSpacing(8)
-        self._preset_pills = {}
+        pkg_hdr = QHBoxLayout()
+        pkg_hdr.setSpacing(8)
+        self._fmt_pills = {}
         for key, label in (
-            ('recommended', 'Recommended'),
-            ('performance', 'Performance'),
-            ('battery', 'Battery Saver'),
-            ('custom', 'Custom'),
+            ('nxpack', 'NXPack'),
+            ('standalone', 'Standalone APK'),
+            ('standard', 'APK + data folder'),
         ):
-            b = QPushButton(label)
-            b.setProperty('variant', 'pill')
-            b.setCheckable(True)
-            b.setChecked(key == 'recommended')
-            b.clicked.connect(lambda _=False, k=key: self.select_preset(k))
-            self._preset_pills[key] = b
-            preset_row.addWidget(b)
-        preset_row.addStretch(1)
-        self.apply_rec_btn = QPushButton('Apply Recommended Settings')
-        self.apply_rec_btn.setProperty('variant', 'primary')
-        self.apply_rec_btn.clicked.connect(self.apply_recommended)
-        self.apply_rec_btn.setEnabled(False)
-        preset_row.addWidget(self.apply_rec_btn)
-        rec_lay.addLayout(preset_row)
+            button = PackageChoice(label)
+            button.setProperty('packageFormat', True)
+            button.setChecked(key == self._package_format)
+            button.clicked.connect(lambda _=False, k=key: self.select_package_format(k))
+            self._fmt_pills[key] = button
+            pkg_hdr.addWidget(button, 1)
+        opt_lay.addLayout(pkg_hdr)
 
-        rec_well = QFrame()
-        rec_well.setProperty('well', True)
-        rw_lay = QVBoxLayout(rec_well)
-        rw_lay.setContentsMargins(12, 9, 12, 9)
-        self.rec_summary = QLabel(
-            f'<span style="color:{COLORS["text_secondary"]}">Connect an Android device via ADB or select a game dump to compute hardware-aware Vulkan and runtime recommendations.</span>'
-        )
-        self.rec_summary.setWordWrap(True)
-        self.rec_summary.setTextFormat(Qt.RichText)
-        rw_lay.addWidget(self.rec_summary)
-        rec_lay.addWidget(rec_well)
-        outer.addWidget(rec_card)
-
-        # ---- 3. Build & Device Options Card ----
-        opt_card, opt_lay = make_card(pad=14, spacing=10)
-        opt_lay.addWidget(section_label('Build & Device Options'))
+        fmt_info_row = QHBoxLayout()
+        fmt_info_row.setSpacing(10)
+        self.fmt_info = QLabel()
+        self.fmt_info.setWordWrap(True)
+        self.fmt_info.setTextFormat(Qt.RichText)
+        self.get_installer_btn = QPushButton('Get phone installer…')
+        self.get_installer_btn.setToolTip('Send NXUnbound Installer to your Android phone over Wi-Fi QR, USB (ADB), or save the APK.')
+        self.get_installer_btn.clicked.connect(self.open_installer_dialog)
+        fmt_info_row.addWidget(self.fmt_info, 1)
+        fmt_info_row.addWidget(self.get_installer_btn, 0, Qt.AlignTop)
+        opt_lay.addLayout(fmt_info_row)
 
         core_grid = QGridLayout()
         core_grid.setHorizontalSpacing(14)
@@ -248,8 +324,9 @@ class PortTab(QWidget):
         self.out.setPlaceholderText('Same as game folder')
 
         self.install = QCheckBox('Install when done')
+        self.install.setToolTip('Install directly over ADB after building (not used for NXPack).')
         self.device = QComboBox()
-        self.device.setMinimumWidth(220)
+        self.device.setMinimumWidth(140)
         refresh = QPushButton('Refresh')
         refresh.clicked.connect(self.refresh_devices)
         dev = QWidget()
@@ -265,46 +342,66 @@ class PortTab(QWidget):
         core_grid.addWidget(QLabel('Language'), 0, 2)
         core_grid.addWidget(self.language, 0, 3)
         core_grid.addWidget(QLabel('Output folder'), 1, 0)
-        core_grid.addWidget(path_row(self.out, self.pick_out), 1, 1)
-        core_grid.addWidget(QLabel('Device'), 1, 2)
-        core_grid.addWidget(dev, 1, 3)
+        core_grid.addWidget(path_row(self.out, self.pick_out), 1, 1, 1, 3)
+        core_grid.addWidget(QLabel('Device'), 2, 0)
+        core_grid.addWidget(dev, 2, 1, 1, 3)
         opt_lay.addLayout(core_grid)
 
-        # ---- Packaging Format Selector (ADB-Free NXPack / Standalone APK / Standard) ----
-        pkg_hdr = QHBoxLayout()
-        pkg_hdr.setSpacing(8)
-        pkg_hdr.addWidget(QLabel('Package format'))
-        self._fmt_pills = {}
+        self.install.setEnabled(self._package_format != 'nxpack')
+        self._refresh_package_format_info()
+        outer.addWidget(opt_card)
+
+        # ---- 3. Performance Preset Card (Recommended / Custom; advanced shown only for Custom) ----
+        perf_card, perf_lay = make_card(pad=18, spacing=12)
+        rec_hdr = QHBoxLayout()
+        rec_hdr.setSpacing(10)
+        rec_hdr.addWidget(section_label('Performance preset'))
+        self.hw_badge = QLabel(f'<span style="color:{COLORS["text_secondary"]}">Device: checking ADB…</span>')
+        self.hw_badge.setTextFormat(Qt.RichText)
+        self.hw_badge.setWordWrap(True)
+        self.hw_badge.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.detect_btn = QPushButton('Detect device')
+        self.detect_btn.clicked.connect(self.detect_device)
+        rec_hdr.addWidget(self.hw_badge, 1)
+        rec_hdr.addWidget(self.detect_btn)
+        perf_lay.addLayout(rec_hdr)
+
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(8)
+        self._preset_pills = {}
         for key, label in (
-            ('nxpack', 'NXPack (.nxpack)'),
-            ('standalone', 'Standalone APK (.apk)'),
-            ('standard', 'Standard (APK + Data)'),
+            ('recommended', 'Recommended'),
+            ('custom', 'Custom'),
         ):
             b = QPushButton(label)
             b.setProperty('variant', 'pill')
             b.setCheckable(True)
-            b.setChecked(key == self._package_format)
-            b.clicked.connect(lambda _=False, k=key: self.select_package_format(k))
-            self._fmt_pills[key] = b
-            pkg_hdr.addWidget(b)
-        pkg_hdr.addStretch(1)
-        opt_lay.addLayout(pkg_hdr)
+            b.setChecked(key == 'recommended')
+            b.clicked.connect(lambda _=False, k=key: self.select_preset(k))
+            self._preset_pills[key] = b
+            preset_row.addWidget(b)
+        preset_row.addStretch(1)
+        self.apply_rec_btn = QPushButton('Load recommended')
+        self.apply_rec_btn.setToolTip('Copy the recommended values into the custom options below.')
+        self.apply_rec_btn.clicked.connect(self.apply_recommended)
+        self.apply_rec_btn.setEnabled(False)
+        self.apply_rec_btn.setVisible(False)
+        preset_row.addWidget(self.apply_rec_btn)
+        perf_lay.addLayout(preset_row)
 
-        fmt_well = QFrame()
-        fmt_well.setProperty('well', True)
-        fw_lay = QVBoxLayout(fmt_well)
-        fw_lay.setContentsMargins(12, 8, 12, 8)
-        self.fmt_info = QLabel()
-        self.fmt_info.setWordWrap(True)
-        self.fmt_info.setTextFormat(Qt.RichText)
-        fw_lay.addWidget(self.fmt_info)
-        opt_lay.addWidget(fmt_well)
-        self.install.setEnabled(self._package_format != 'nxpack')
-        self._refresh_package_format_info()
+        rec_well = QFrame()
+        rec_well.setProperty('well', True)
+        rw_lay = QVBoxLayout(rec_well)
+        rw_lay.setContentsMargins(12, 9, 12, 9)
+        self.rec_summary = QLabel(
+            f'<span style="color:{COLORS["text_secondary"]}">Connect an Android device via ADB or select a game dump to compute hardware-aware Vulkan and runtime recommendations.</span>'
+        )
+        self.rec_summary.setWordWrap(True)
+        self.rec_summary.setTextFormat(Qt.RichText)
+        rw_lay.addWidget(self.rec_summary)
+        perf_lay.addWidget(rec_well)
 
-        # Runtime performance tuning row (populated by presets or manual Custom overrides)
-        tune_row = QHBoxLayout()
-        tune_row.setSpacing(12)
+        # Custom / Advanced options (only shown when Custom preset is selected)
         self.render_mode = QComboBox()
         self.render_mode.addItem('Auto (profile default)', 'auto')
         self.render_mode.addItem('Docked (1080p)', 'docked')
@@ -320,16 +417,10 @@ class PortTab(QWidget):
         self.super_res.addItem('Off', 'off')
         for combo in (self.render_mode, self.fps_pin, self.super_res):
             combo.currentIndexChanged.connect(self._on_manual_override)
-        tune_row.addWidget(QLabel('Render mode'))
-        tune_row.addWidget(self.render_mode, 1)
-        tune_row.addWidget(QLabel('Frame pacing'))
-        tune_row.addWidget(self.fps_pin, 1)
-        tune_row.addWidget(QLabel('Super resolution'))
-        tune_row.addWidget(self.super_res, 1)
 
-        # Quick runtime toggles row
-        quick_row = QHBoxLayout()
-        quick_row.setSpacing(18)
+        quick_row = QGridLayout()
+        quick_row.setHorizontalSpacing(18)
+        quick_row.setVerticalSpacing(6)
         self.fps60 = QCheckBox('60 FPS target')
         self.fps60.setToolTip('Use the profile\'s 60 FPS cap, or fetch the community FPSLocker-Warehouse config for this build from GitHub.')
         self.mt_replay = QCheckBox('Multithread replay')
@@ -347,17 +438,8 @@ class PortTab(QWidget):
         self.fps60.toggled.connect(self._on_manual_override)
         self.mt_replay.toggled.connect(self._on_override_check)
         self.touch.toggled.connect(self._on_manual_override)
-        for cb in (self.fps60, self.mt_replay, self.touch, self.perf_recorder, self.experimental):
-            quick_row.addWidget(cb)
-        quick_row.addStretch(1)
-
-        # Collapsible Advanced & Packaging Options
-        self.adv_toggle = QPushButton('+  Advanced options')
-        self.adv_toggle.setProperty('variant', 'disclosure')
-        self.adv_toggle.setCheckable(True)
-        self.adv_toggle.setChecked(False)
-        self.adv_toggle.toggled.connect(self._toggle_advanced)
-        opt_lay.addWidget(self.adv_toggle)
+        for index, cb in enumerate((self.fps60, self.mt_replay, self.touch, self.perf_recorder, self.experimental)):
+            quick_row.addWidget(cb, index // 2, index % 2)
 
         self.adv_box = QFrame()
         self.adv_box.setProperty('well', True)
@@ -379,8 +461,7 @@ class PortTab(QWidget):
         self.romfs_sd.toggled.connect(
             lambda on: (self.romfs_at.setEnabled(not on), self.romfs_push.setEnabled(not on), self.romfs_sd_warn.setVisible(on))
         )
-        romfs = with_info(self.romfs_at, romfs_tip)
-        romfs.layout().setStretch(0, 1)
+        romfs = with_info(self.romfs_at, romfs_tip, expand=True)
 
         self.package = QLineEdit()
         self.package.setPlaceholderText('Profile default (e.g. org.nx2a.<game>)')
@@ -408,8 +489,10 @@ class PortTab(QWidget):
         self.shared_font = QLineEdit()
         self.shared_font.setPlaceholderText('Device Roboto (optional CJK .ttf)')
         self.shared_font.setToolTip('Optional TrueType font (.ttf) packed as the system font for games needing CJK glyphs.')
-        self.no_menu_button = QCheckBox('Hide on-screen menu button (open pause menu with Back gesture or controller Home/Menu)')
-        self.debug = QCheckBox('Development build (debuggable APK, symbols, DM_CTL control hooks)')
+        self.no_menu_button = QCheckBox('Hide on-screen menu button')
+        self.no_menu_button.setToolTip('Open the pause menu with the Back gesture or controller Home/Menu button.')
+        self.debug = QCheckBox('Development build')
+        self.debug.setToolTip('Build a debuggable APK with symbols and DM_CTL control hooks.')
         self.debug.toggled.connect(lambda _: self.refresh_recommendation())
 
         sd_row = QWidget()
@@ -420,19 +503,13 @@ class PortTab(QWidget):
         sr.addWidget(self.romfs_sd_warn)
         sr.addStretch(1)
 
-        pkg_row = QWidget()
-        pr = QHBoxLayout(pkg_row)
-        pr.setContentsMargins(0, 0, 0, 0)
-        pr.setSpacing(12)
-        pr.addWidget(self.package, 1)
-        pr.addWidget(QLabel('versionCode offset'))
-        pr.addWidget(self.vercode)
-        pr.addWidget(QLabel('Extra address space'))
-        pr.addWidget(headroom)
-
-        adv_form.addRow(tune_row)
+        adv_form.addRow('Render mode', self.render_mode)
+        adv_form.addRow('Frame pacing', self.fps_pin)
+        adv_form.addRow('Super resolution', self.super_res)
         adv_form.addRow(quick_row)
-        adv_form.addRow('Package & ABI', pkg_row)
+        adv_form.addRow('Android package', self.package)
+        adv_form.addRow('Version code offset', self.vercode)
+        adv_form.addRow('Extra address space', headroom)
         adv_form.addRow('RomFS path', romfs)
         adv_form.addRow('', self.romfs_push)
         adv_form.addRow('', sd_row)
@@ -440,24 +517,24 @@ class PortTab(QWidget):
         adv_form.addRow('System font', path_row(self.shared_font, self.pick_shared_font))
         adv_form.addRow('', self.no_menu_button)
         adv_form.addRow('', self.debug)
-        opt_lay.addWidget(self.adv_box)
-        outer.addWidget(opt_card)
+        perf_lay.addWidget(self.adv_box)
+        outer.addWidget(perf_card)
 
         # ---- 3. Build Progress & Diagnostics Card ----
         run_card, run_lay = make_card(pad=16, spacing=10)
         bar = QHBoxLayout()
         bar.setSpacing(10)
-        self.port_btn = QPushButton('Port Game')
+        self.port_btn = QPushButton('Build package')
         self.port_btn.setProperty('variant', 'primary')
         self.port_btn.setEnabled(False)
-        self.port_btn.setMinimumHeight(38)
+        self.port_btn.setMinimumHeight(20)
         self.port_btn.setMinimumWidth(140)
         self.port_btn.clicked.connect(self.start)
 
         self.cancel_btn = QPushButton('Cancel')
         self.cancel_btn.setProperty('variant', 'danger')
         self.cancel_btn.setEnabled(False)
-        self.cancel_btn.setMinimumHeight(38)
+        self.cancel_btn.setMinimumHeight(20)
         self.cancel_btn.clicked.connect(self.cancel)
 
         self.open_btn = QPushButton('Open Output')
@@ -469,20 +546,22 @@ class PortTab(QWidget):
         self.copy_log_btn = QPushButton('Copy Log')
         self.copy_log_btn.clicked.connect(self.copy_log)
 
-        bar.addWidget(self.port_btn)
-        bar.addWidget(self.cancel_btn)
-        bar.addStretch(1)
-        bar.addWidget(self.copy_log_btn)
+        self.step = QLabel('Choose a game to begin.')
+        self.step.setWordWrap(True)
+        self.step.setObjectName('MutedHint')
+        footer = QFrame()
+        footer.setObjectName('BuildBar')
+        bar.setContentsMargins(24, 10, 24, 10)
+        footer.setLayout(bar)
+        bar.addWidget(self.step, 1)
         bar.addWidget(self.open_btn)
         bar.addWidget(self.inst_btn)
-        run_lay.addLayout(bar)
-
-        status_row = QHBoxLayout()
-        self.step = QLabel('Idle · Select a game above to begin.')
-        self.step.setObjectName('MutedHint')
-        status_row.addWidget(self.step, 1)
-        run_lay.addLayout(status_row)
-
+        bar.addWidget(self.cancel_btn)
+        bar.addWidget(self.port_btn)
+        for button in (self.open_btn, self.inst_btn, self.cancel_btn):
+            button.hide()
+        root.addWidget(footer)
+        run_lay.addWidget(section_label('Build activity'))
         self.prog = QProgressBar()
         self.prog.setTextVisible(True)
         self.prog.setRange(0, 1000)
@@ -511,17 +590,17 @@ class PortTab(QWidget):
         split.setSizes([430, 470])
         split.setMinimumHeight(125)
         run_lay.addWidget(split, 1)
-        outer.addWidget(run_card, 1)
+        run_lay.addWidget(self.copy_log_btn, 0, Qt.AlignLeft)
+        self.activity_card = run_card
+        run_card.hide()
+        outer.addWidget(run_card)
+        outer.addStretch(1)
 
         self.tick = QTimer(self)
         self.tick.timeout.connect(self.on_tick)
         self.tick.start(1000)
         self.device.currentIndexChanged.connect(lambda _: self.detect_device())
         self.refresh_devices()
-
-    def _toggle_advanced(self, on):
-        self.adv_box.setVisible(on)
-        self.adv_toggle.setText(('−' if on else '+') + '  Advanced options')
 
     def select_package_format(self, fmt):
         self._package_format = fmt
@@ -532,23 +611,22 @@ class PortTab(QWidget):
             self.install.setEnabled(False)
         else:
             self.install.setEnabled(True)
+        self.get_installer_btn.setVisible(fmt == 'nxpack')
         self._refresh_package_format_info()
         self.update_port_button()
 
+    def open_installer_dialog(self):
+        dialog = InstallerDialog(self, device=self.device.currentData() or '')
+        dialog.exec()
+        dialog.deleteLater()
+
     def _refresh_package_format_info(self):
         descs = {
-            'nxpack': ('NXPack (.nxpack) — Recommended ADB-free package',
-                       'Creates one verified archive (supports >4 GB) containing the signed APK, artwork, and game data. Copy to your phone and open with NXUnbound Installer — no ADB, USB debugging, or root.'),
-            'standalone': ('Standalone APK (.apk) — Self-contained single APK',
-                           'Embeds game data directly inside the APK and prepares it automatically on first launch. No separate installer app or data folder required (limited to ~1.77 GB by Android APK limits).'),
-            'standard': ('Standard (APK + Data) — Traditional ADB / manual folder',
-                         'Outputs a separate .apk and -data folder for installing over USB/ADB with Install on Device or --romfs-at.'),
+            'nxpack': 'Recommended for most games. Copy the .nxpack file to your phone and open it with NXUnbound Installer.',
+            'standalone': 'A single APK you can install directly on Android. Fits up to about 1.77 GB.',
+            'standard': 'Creates an APK and a separate data folder. Install them over USB with Android debugging enabled.',
         }
-        title, desc = descs[self._package_format]
-        lines = [
-            f'<b style="color:{COLORS["text"]}">{html.escape(title)}</b><br>'
-            f'<span style="color:{COLORS["text_secondary"]}; font-size:12px;">{html.escape(desc)}</span>'
-        ]
+        lines = [f'<span style="color:{COLORS["text_secondary"]}">{descs[self._package_format]}</span>']
         ests = (self.info or {}).get('packaging_estimates') or {}
         est = ests.get(self._package_format)
         if est:
@@ -568,9 +646,15 @@ class PortTab(QWidget):
 
     # ---- hardware detection & recommended settings ----
     def select_preset(self, key):
+        if key not in self._preset_pills:
+            key = 'recommended'
         self._preset = key
         for k, b in self._preset_pills.items():
             b.setChecked(k == key)
+        is_custom = key == 'custom'
+        self.adv_box.setVisible(is_custom)
+        self.apply_rec_btn.setVisible(is_custom)
+        self.apply_rec_btn.setEnabled(is_custom and bool(self._recommended_rec))
         self.refresh_recommendation()
 
     def _on_manual_override(self, *_):
@@ -614,7 +698,7 @@ class PortTab(QWidget):
         self._recommendation_request += 1
         request = self._recommendation_request
         self._rec = None
-        self.apply_rec_btn.setEnabled(False)
+        self.apply_rec_btn.setEnabled(self._preset == 'custom' and bool(self._recommended_rec))
         args = ['recommend', '--preset', self._preset, '--json']
         if self.info and self.info.get('title_id'):
             args += ['--title', self.info['title_id']]
@@ -623,30 +707,33 @@ class PortTab(QWidget):
         serial = self.device.currentData() or ''
         if serial:
             args += ['--device', serial]
-        if self.mt_replay.isChecked():
-            args.append('--mt-replay')
-        if self.driver.text().strip():
-            args += ['--vulkan-driver', self.driver.text().strip()]
-        if self.debug.isChecked():
-            args.append('--debug')
+        if self._preset == 'custom':
+            if self.mt_replay.isChecked():
+                args.append('--mt-replay')
+            if self.driver.text().strip():
+                args += ['--vulkan-driver', self.driver.text().strip()]
+            if self.debug.isChecked():
+                args.append('--debug')
         call_json(self, args, lambda rec, code: self._on_recommendation(rec, code)
                   if request == self._recommendation_request else None)
 
     def _on_recommendation(self, rec, code):
         if code or not isinstance(rec, dict) or rec.get('error'):
             self._show_hardware({})
-            self.rec_summary.setText('Recommendations are unavailable. Try Detect Device again.')
+            self.rec_summary.setText('Recommendations are unavailable. Try Detect device again.')
             return
         self._rec = rec
+        if rec.get('preset', self._preset) == 'recommended':
+            self._recommended_rec = rec
         self._show_hardware(rec.get('device'))
-        self.apply_rec_btn.setEnabled(self._preset != 'custom')
+        self.apply_rec_btn.setEnabled(self._preset == 'custom' and bool(self._recommended_rec))
         s = rec.get('settings') or {}
-        preset_labels = {'recommended': 'Recommended', 'performance': 'Performance', 'battery': 'Battery Saver', 'custom': 'Custom'}
-        preset_lbl = preset_labels.get(rec.get('preset', 'recommended'), 'Recommended')
+        preset_labels = {'recommended': 'Recommended', 'custom': 'Custom'}
+        preset_lbl = preset_labels.get(rec.get('preset', self._preset), 'Recommended')
         mode_lbl = {'auto': 'Profile render mode', 'docked': 'Docked', 'handheld': 'Handheld'}[s['mode']]
         pin_lbl = f'{s["fps_pin"]} FPS target' if s.get('fps_pin') else 'Profile frame pacing'
         sr_lbl = {'auto': 'Profile upscaling', 'on': 'SGSR on', 'off': 'SGSR off'}[s['super_res']]
-        summary = '' if self._preset == 'custom' else f' · {mode_lbl} · {pin_lbl} · {sr_lbl}'
+        summary = ' · Manual overrides below' if self._preset == 'custom' else f' · {mode_lbl} · {pin_lbl} · {sr_lbl}'
         lines = [
             f'<b style="color:{COLORS["text"]}">{html.escape(preset_lbl)}</b>'
             f'<span style="color:{COLORS["text_secondary"]}">{html.escape(summary)}</span>'
@@ -665,9 +752,10 @@ class PortTab(QWidget):
         self.rec_summary.setText('<br>'.join(lines))
 
     def apply_recommended(self):
-        if not self._rec or self._preset == 'custom':
+        rec = self._recommended_rec or self._rec
+        if not rec:
             return
-        s = self._rec.get('settings') or {}
+        s = rec.get('settings') or {}
         self._applying_rec = True
         try:
             idx = self.render_mode.findData(s.get('mode', 'auto'))
@@ -685,16 +773,25 @@ class PortTab(QWidget):
             self.driver.setText('system' if s.get('vulkan_driver') == 'system' else '')
         finally:
             self._applying_rec = False
-        preset_labels = {'recommended': 'Recommended', 'performance': 'Performance', 'battery': 'Battery Saver', 'custom': 'Custom'}
-        pl = preset_labels.get(self._rec.get('preset', 'recommended'), 'Recommended')
-        self.step.setText(f'Applied {pl} preset for {self._rec.get("device_summary", "device")}.')
+        self.step.setText(f'Loaded recommended values for {rec.get("device_summary", "device")}.')
+        self.refresh_recommendation()
 
     # ---- game folder & pickers ----
+    def choose_source(self, path):
+        self.folder.setText(path)
+        self.inspect()
+
+    def source_edited(self):
+        self.info = None
+        self.port_btn.setEnabled(False)
+        self.card.hide()
+        self._refresh_package_format_info()
+        self.step.setText('Press Enter to check this game path.' if self.folder.text().strip() else 'Choose a game to begin.')
+
     def pick_folder(self):
         d = QFileDialog.getExistingDirectory(self, 'Game folder', self.folder.text() or str(Path.home()))
         if d:
-            self.folder.setText(d)
-            self.inspect()
+            self.choose_source(d)
 
     def pick_dump(self):
         p = QFileDialog.getOpenFileName(
@@ -704,8 +801,7 @@ class PortTab(QWidget):
             'Game dumps (*.nsp *.xci *.nsz *.xcz)',
         )[0]
         if p:
-            self.folder.setText(p)
-            self.inspect()
+            self.choose_source(p)
 
     def pick_driver(self):
         p = QFileDialog.getOpenFileName(self, 'Vulkan driver', self.driver.text() or str(Path.home()), 'Vulkan driver (*.so)')[0]
@@ -728,13 +824,18 @@ class PortTab(QWidget):
         self.info = None
         self.port_btn.setEnabled(False)
         self._rec = None
+        self._recommended_rec = None
         self._recommendation_request += 1
         self.apply_rec_btn.setEnabled(False)
         self.rec_summary.setText('Select a game to see title-specific settings.')
+        self.card.setVisible(bool(d))
+        self.step.setText('Checking game…' if d else 'Choose a game to begin.')
+        self._refresh_package_format_info()
         if not d:
             return
         if not Path(d).is_dir() and not Path(d).is_file():
-            self.card.setText(f'<span style="color:{COLORS["error"]}">Not a folder or dump file: {html.escape(d)}</span>')
+            self.step.setText('Check the game path and try again.')
+            self.card.setText(f'<span style="color:{COLORS["error"]}">No game file or folder found at {html.escape(d)}</span>')
             return
         self.card.setText(f'<span style="color:{COLORS["accent_soft"]}">Inspecting game folder…</span>')
         def failed(message, code):
@@ -747,6 +848,7 @@ class PortTab(QWidget):
         err = info
         self.info = info = None if info and info.get('error') else info
         if not info:
+            self.step.setText('Choose another game or check the source path.')
             message = (err or {}).get('error') or 'No game found in this folder (an NSP, XCI, NSZ or XCZ with a title ID).'
             self.card.setText(f'<span style="color:{COLORS["error"]}">' + html.escape(message).replace('\n', '<br>') + '</span>')
             return
@@ -758,7 +860,7 @@ class PortTab(QWidget):
         rows = [
             f'<span style="font-size:15px; font-weight:700; color:{COLORS["text"]}">{title}</span>'
             f' &nbsp; <span style="font-family:Consolas,Menlo,monospace; font-size:12px; color:{COLORS["text_secondary"]}">{tid}</span>'
-            f' &nbsp; <span style="background:{col}; color:#0A0A0F; font-weight:700; font-size:11px; padding:2px 8px; border-radius:4px;">&nbsp;{html.escape(st.upper())}&nbsp;</span>'
+            f' &nbsp; <span style="background:{col}; color:{COLORS["on_badge"]}; font-weight:700; font-size:11px; padding:2px 8px; border-radius:4px;">&nbsp;{html.escape(st.upper())}&nbsp;</span>'
         ]
         files = ['base game'] + [f'update {u["version"]}' for u in info['updates']] + ([f'{len(info["dlc"])} DLC'] if info['dlc'] else [])
         pack_txt = f' · packs <b>{html.escape(info["pack"])}</b>' if info.get('pack') else ''
@@ -781,6 +883,15 @@ class PortTab(QWidget):
         i = self.info or {}
         est = ((i.get('packaging_estimates') or {}).get(self._package_format) or {})
         fmt_ok = est.get('supported', True)
+        if i and not self.porter.running():
+            if not fmt_ok:
+                self.step.setText('Choose another package format for this game.')
+            elif i.get('supported') or (i.get('experimental') and self.experimental.isChecked()):
+                self.step.setText('Ready to build your package.')
+            elif i.get('experimental'):
+                self.step.setText('Select the Custom preset and allow experimental titles to build this game.')
+            else:
+                self.step.setText('This game has no supported Android profile.')
         self.port_btn.setEnabled(
             bool(i.get('supported') or (i.get('experimental') and self.experimental.isChecked()))
             and fmt_ok
@@ -824,15 +935,10 @@ class PortTab(QWidget):
             args += ['--out', self.out.text().strip()]
         if self.install.isChecked():
             args.append('--install')
-            args += self.romfs_args()
+            if self._preset == 'custom':
+                args += self.romfs_args()
         if self.device.currentData():
             args += ['--device', self.device.currentData()]
-        if self.package.text().strip():
-            args += ['--package', self.package.text().strip()]
-        if self.vercode.value():
-            args += ['--vercode-offset', str(self.vercode.value())]
-        if self.headroom.value() >= 0:
-            args += ['--alias-headroom', str(self.headroom.value())]
         if self._preset:
             args += ['--preset', self._preset]
         if self._preset == 'custom':
@@ -846,14 +952,20 @@ class PortTab(QWidget):
                 args.append('--mt-replay')
             if self.driver.text().strip():
                 args += ['--vulkan-driver', self.driver.text().strip()]
-        if self.no_menu_button.isChecked():
-            args.append('--no-menu-button')
-        if self.perf_recorder.isChecked():
-            args.append('--perf-recorder')
-        if self.shared_font.text().strip():
-            args += ['--shared-font', self.shared_font.text().strip()]
-        if self.debug.isChecked():
-            args.append('--debug')
+            if self.package.text().strip():
+                args += ['--package', self.package.text().strip()]
+            if self.vercode.value():
+                args += ['--vercode-offset', str(self.vercode.value())]
+            if self.headroom.value() >= 0:
+                args += ['--alias-headroom', str(self.headroom.value())]
+            if self.no_menu_button.isChecked():
+                args.append('--no-menu-button')
+            if self.perf_recorder.isChecked():
+                args.append('--perf-recorder')
+            if self.shared_font.text().strip():
+                args += ['--shared-font', self.shared_font.text().strip()]
+            if self.debug.isChecked():
+                args.append('--debug')
         if self.experimental.isChecked() and not self.info.get('supported'):
             args.append('--experimental')
         self.run(args)
@@ -872,6 +984,10 @@ class PortTab(QWidget):
         return (['--romfs-at', self.romfs_at.text().strip()] if self.romfs_at.text().strip() else []) + (['--romfs-push'] if self.romfs_push.isChecked() else [])
 
     def run(self, args):
+        self.activity_card.show()
+        self.cancel_btn.show()
+        self.open_btn.hide()
+        self.inst_btn.hide()
         self.stages.clear()
         self.items = {}
         self.log.clear()
@@ -894,7 +1010,7 @@ class PortTab(QWidget):
     def append(self, msg):
         red = msg.startswith('[RED] ')
         text = msg.removeprefix('[RED] ')
-        col = COLORS['error'] if red else COLORS['accent_soft'] if text.startswith('$ ') else '#D4D4E4'
+        col = COLORS['error'] if red else COLORS['accent_soft'] if text.startswith('$ ') else COLORS['text']
         esc = html.escape(text).replace('\n', '<br>')
         self.log.appendHtml(f'<span style="color:{col}">{esc}</span>')
 
@@ -960,6 +1076,7 @@ class PortTab(QWidget):
                 it.setText(3, hms(time.time() - t))
 
     def on_finished(self, code):
+        self.cancel_btn.hide()
         self.cancel_btn.setEnabled(False)
         self.update_port_button()
         took = hms(time.time() - self.t0)
@@ -968,7 +1085,9 @@ class PortTab(QWidget):
             self.prog.setRange(0, 1000)
             self.prog.setValue(1000)
             if self.result:
+                self.open_btn.show()
                 self.open_btn.setEnabled(True)
+                self.inst_btn.setVisible(self.result.get('package_format', 'standard') == 'standard')
                 self.inst_btn.setEnabled(self.result.get('package_format', 'standard') == 'standard')
                 if self.result.get('nxpack'):
                     self.step.setText(f'Created {Path(self.result["nxpack"]).name} in {took} — copy to Android and open with NXUnbound Installer.')
@@ -1013,32 +1132,23 @@ class SetupTab(QWidget):
         v.setSpacing(14)
 
         v.addWidget(make_page_header(
-            'Setup & Tools',
-            'Verify required toolchains, download missing components, and configure your local keys and paths.',
+            'Setup and tools',
+            'Prepare this computer to build Android packages.',
         ))
 
-        banner = QFrame()
-        banner.setObjectName('InfoBanner')
-        bl = QVBoxLayout(banner)
-        bl.setContentsMargins(14, 12, 14, 12)
-        note = QLabel(
-            f'<b style="color:{COLORS["text"]}">First-run quick start:</b> '
-            f'<span style="color:{COLORS["text_secondary"]}">NXUnbound requires <b>Android NDK r27c</b>, <b>.NET SDK 10</b>, and optionally <b>platform-tools (adb)</b>. '
-            'Click <b>Download Missing Tools</b> to fetch them (~1 GB) from Google and Microsoft, then set your <b>prod.keys</b> dumped from your own Switch. '
-            'Keys and game files never leave your computer except to your own device.</span>'
-        )
-        note.setWordWrap(True)
-        note.setTextFormat(Qt.RichText)
-        bl.addWidget(note)
-        v.addWidget(banner)
-
         req_card, req_lay = make_card(pad=16, spacing=12)
-        req_lay.addWidget(section_label('Toolchain Health'))
+        req_lay.addWidget(section_label('Build tools'))
+        help_text = QLabel('Download any missing tools, then choose the prod.keys file from your Switch below.')
+        help_text.setObjectName('MutedHint')
+        help_text.setWordWrap(True)
+        req_lay.addWidget(help_text)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(['Status', 'Requirement', 'Details'])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionMode(QTableWidget.NoSelection)
+        self.table.setShowGrid(False)
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.table.setAlternatingRowColors(True)
         self.table.setMinimumHeight(185)
         hh = self.table.horizontalHeader()
@@ -1070,7 +1180,7 @@ class SetupTab(QWidget):
         v.addWidget(req_card)
 
         set_card, set_lay = make_card(pad=16, spacing=12)
-        set_lay.addWidget(section_label('Paths & Defaults'))
+        set_lay.addWidget(section_label('Console files'))
         form = QFormLayout()
         form.setHorizontalSpacing(14)
         form.setVerticalSpacing(10)
@@ -1086,16 +1196,21 @@ class SetupTab(QWidget):
             'update_repo': 'Default: ItsKorayYT/NXUnbound (GitHub Releases)',
             'update_channel': 'stable or prerelease',
         }
+        defaults = QWidget()
+        defaults_form = QFormLayout(defaults)
+        defaults_form.setContentsMargins(0, 5, 0, 4)
         for key, label, kind in self.FIELDS:
             e = QLineEdit()
             self.edits[key] = e
             e.setPlaceholderText(placeholders.get(key, ''))
-            form.addRow(label, e if kind == 'text' else path_row(e, lambda _=False, k=key, kd=kind: self.pick(k, kd)))
+            target = form if key in ('keys', 'firmware') else defaults_form
+            target.addRow(label, e if kind == 'text' else path_row(e, lambda _=False, k=key, kd=kind: self.pick(k, kd)))
         set_lay.addLayout(form)
+        disclosure(set_lay, 'Tool paths and defaults', defaults)
 
         row = QHBoxLayout()
         row.addStretch(1)
-        save = QPushButton('Save & Verify')
+        save = QPushButton('Save and check setup')
         save.setProperty('variant', 'primary')
         save.clicked.connect(self.save)
         row.addWidget(save)
@@ -1190,10 +1305,10 @@ class SetupTab(QWidget):
     def check(self):
         def got(rows, code):
             self.table.setRowCount(0)
-            for r in rows or []:
+            for r in sorted(rows or [], key=lambda row: row['ok'] or not row['required']):
                 i = self.table.rowCount()
                 self.table.insertRow(i)
-                label = '✓ Ready' if r['ok'] else ('✗ Missing' if r['required'] else '• Optional')
+                label = 'Ready' if r['ok'] else ('Missing' if r['required'] else 'Optional')
                 mark = QTableWidgetItem(label)
                 mark.setForeground(QColor(COLORS['ok'] if r['ok'] else COLORS['error'] if r['required'] else COLORS['warn']))
                 self.table.setItem(i, 0, mark)
@@ -1219,17 +1334,19 @@ class GamesTab(QWidget):
         v.setContentsMargins(24, 20, 24, 20)
         v.setSpacing(14)
         v.addWidget(make_page_header(
-            'Game Library',
-            'Compare upstream compatibility and NXUnbound results. Click a game for tested hardware, settings and known issues.',
+            'Game library',
+            'Find a game and check its tested devices, settings and known issues.',
         ))
 
         card, lay = make_card(pad=16, spacing=12)
         bar = QHBoxLayout()
         bar.setSpacing(8)
         self.search = QLineEdit()
-        self.search.setPlaceholderText('Search games by title, Title ID, Mali GPU, or upstream hardware…')
+        self.search.setPlaceholderText('Search by game, title ID or hardware…')
+        self.search.setClearButtonEnabled(True)
+        self.search.setAccessibleName('Search games')
         self.search.textChanged.connect(self._apply_filter)
-        bar.addWidget(self.search, 1)
+        lay.addWidget(self.search)
 
         self._pills = {}
         for key, label in (
@@ -1247,6 +1364,7 @@ class GamesTab(QWidget):
 
         self.count_lbl = QLabel('Loading…')
         self.count_lbl.setObjectName('MutedHint')
+        bar.addStretch(1)
         bar.addWidget(self.count_lbl)
         self.detail_btn = QPushButton('View Details…')
         self.detail_btn.setProperty('variant', 'primary')
@@ -1261,6 +1379,8 @@ class GamesTab(QWidget):
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setShowGrid(False)
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.table.setAlternatingRowColors(True)
         self.table.setSortingEnabled(True)
         self.table.itemSelectionChanged.connect(lambda: self.detail_btn.setEnabled(self.table.currentRow() >= 0))
@@ -1408,6 +1528,8 @@ class SavesTab(QWidget):
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setShowGrid(False)
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.table.setAlternatingRowColors(True)
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.Stretch)
@@ -1750,7 +1872,6 @@ class Window(QMainWindow):
         self.setWindowTitle(f'NXUnbound  ·  v{__version__}')
         self.resize(1140, 820)
         self.setMinimumSize(940, 680)
-        self.first = True
 
         root = QWidget()
         root.setObjectName('RootCanvas')
@@ -1761,10 +1882,10 @@ class Window(QMainWindow):
         # Left Navigation Sidebar
         sidebar = QFrame()
         sidebar.setObjectName('Sidebar')
-        sidebar.setFixedWidth(224)
+        sidebar.setFixedWidth(204)
         sl = QVBoxLayout(sidebar)
         sl.setContentsMargins(16, 20, 16, 16)
-        sl.setSpacing(10)
+        sl.setSpacing(5)
 
         brand_row = QHBoxLayout()
         brand_row.setSpacing(10)
@@ -1777,7 +1898,7 @@ class Window(QMainWindow):
         brand_text.setSpacing(1)
         bt = QLabel('NXUnbound')
         bt.setObjectName('BrandTitle')
-        bs = QLabel('Beyond boundaries.')
+        bs = QLabel(f'Version {__version__}')
         bs.setObjectName('BrandTagline')
         brand_text.addWidget(bt)
         brand_text.addWidget(bs)
@@ -1785,13 +1906,7 @@ class Window(QMainWindow):
         brand_row.addLayout(brand_text, 1)
         sl.addLayout(brand_row)
 
-        ver_row = QHBoxLayout()
-        vb = QLabel(f'v{__version__} · Mali & Vulkan')
-        vb.setObjectName('VersionBadge')
-        ver_row.addWidget(vb)
-        ver_row.addStretch(1)
-        sl.addLayout(ver_row)
-        sl.addSpacing(8)
+        sl.addSpacing(30)
 
         self.stack = QStackedWidget()
         self.port = PortTab(self)
@@ -1800,16 +1915,25 @@ class Window(QMainWindow):
         self.saves = SavesTab()
         self.diagnostics = DiagnosticsTab()
         pages = [
-            ('Port Game', self.port),
-            ('Setup && Tools', self.setup),
-            ('Game Library', self.games),
-            ('Save Manager', self.saves),
+            ('Build a game', self.port),
+            ('Setup and tools', self.setup),
+            ('Game library', self.games),
+            ('Save manager', self.saves),
             ('Diagnostics', self.diagnostics),
         ]
         self._nav_buttons = []
         for idx, (label, widget) in enumerate(pages):
+            if idx in (0, 3):
+                if idx:
+                    sl.addSpacing(16)
+                group = QLabel('Workspace' if idx == 0 else 'Device')
+                group.setObjectName('NavGroup')
+                sl.addWidget(group)
             self.stack.addWidget(widget)
             btn = QPushButton(label)
+            icon_name = ('port', 'setup', 'library', 'saves', 'diagnostics')[idx]
+            btn.setIcon(QIcon(line_icon(icon_name, '#E0E7E7')))
+            btn.setIconSize(QSize(18, 18))
             btn.setProperty('nav', True)
             btn.setCheckable(True)
             btn.setChecked(idx == 0)
@@ -1820,18 +1944,24 @@ class Window(QMainWindow):
         self.tabs = _NavTabsProxy(self.stack, self._nav_buttons)
         sl.addStretch(1)
 
-        self.ready_pill = QLabel('Checking toolchain…')
+        self.ready_pill = QPushButton('Checking setup…')
         self.ready_pill.setObjectName('ReadyPill')
-        self.ready_pill.setAlignment(Qt.AlignCenter)
+        self.ready_pill.clicked.connect(lambda: self.tabs.setCurrentWidget(self.setup))
         sl.addWidget(self.ready_pill)
 
-        check_upd = QPushButton('Check for Updates…')
+        get_inst = QPushButton('Get phone installer…')
+        get_inst.setObjectName('SidebarUtilBtn')
+        get_inst.setToolTip('Install NXUnbound Installer on your Android phone via Wi-Fi QR code, USB (ADB), or APK file.')
+        get_inst.clicked.connect(self.show_installer)
+        sl.addWidget(get_inst)
+
+        check_upd = QPushButton('Check for updates…')
         check_upd.setObjectName('SidebarUtilBtn')
         check_upd.setToolTip('Check GitHub Releases for NXUnbound updates and inspect compatibility DB metadata.')
         check_upd.clicked.connect(self.show_updates)
         sl.addWidget(check_upd)
 
-        open_cfg = QPushButton('Open User Data Folder')
+        open_cfg = QPushButton('Open app data folder')
         open_cfg.setObjectName('SidebarUtilBtn')
         open_cfg.setToolTip('Open the folder holding config.json, signing-key.json, and downloaded toolchains.')
         open_cfg.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(config.path().parent))))
@@ -1841,6 +1971,9 @@ class Window(QMainWindow):
         hl.addWidget(self.stack, 1)
         self.setCentralWidget(root)
 
+    def show_installer(self):
+        self.port.open_installer_dialog()
+
     def show_updates(self):
         dialog = UpdateDialog(self)
         dialog.metadata_updated.connect(self.games.reload)
@@ -1849,13 +1982,11 @@ class Window(QMainWindow):
         dialog.deleteLater()
 
     def set_ready(self, ok):
-        self.ready_pill.setText('✓ Toolchain Ready' if ok else '• Setup Required')
+        self.ready_pill.setText('Tools ready' if ok else 'Finish setup…')
         self.ready_pill.setProperty('state', 'ok' if ok else 'warn')
         self.ready_pill.style().unpolish(self.ready_pill)
         self.ready_pill.style().polish(self.ready_pill)
-        if self.first and not ok:
-            self.tabs.setCurrentWidget(self.setup)
-        self.first = False
+
 
 
 def main(argv):

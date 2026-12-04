@@ -1,8 +1,20 @@
 # The bundle's one executable (packaging/build_bundle.py). With no arguments it is the desktop app; otherwise it is the Python the tool runs its parts with,
 # since a bundle has no python.exe:
-#   nx2android -m porter …        the port process the GUI starts (gui/runner.py)
-#   nx2android <script.py> …      the engine's tools the pipeline runs (patch_nso.py, shader_split.py, dm/android/build.py …), as `python <script.py>`
+#   nxunbound -m porter …        the port process the GUI starts (gui/runner.py)
+#   nxunbound <script.py> …      the engine's tools the pipeline runs (patch_nso.py, shader_split.py, dm/android/build.py …), as `python <script.py>`
 import multiprocessing, multiprocessing.spawn, os, runpy, sys
+
+
+def _attach_parent_console():
+    """When a windowed Windows build is invoked from an interactive terminal without pipes, attach to it."""
+    if os.name != 'nt' or (sys.stdout is not None and sys.stderr is not None):
+        return
+    import ctypes
+    if ctypes.windll.kernel32.AttachConsole(-1):
+        if sys.stdout is None:
+            sys.stdout = open('CONOUT$', 'w', encoding='utf-8', errors='replace', buffering=1)
+        if sys.stderr is None:
+            sys.stderr = open('CONOUT$', 'w', encoding='utf-8', errors='replace', buffering=1)
 
 
 def main():
@@ -12,17 +24,15 @@ def main():
     multiprocessing.spawn.WINEXE = False
     a = sys.argv[1:]
     if a[:1] == ['-m'] and len(a) > 1:
+        _attach_parent_console()
         sys.argv = [a[1]] + a[2:]
         runpy.run_module(a[1], run_name='__main__', alter_sys=True)
     elif a and a[0].endswith('.py'):
+        _attach_parent_console()
         sys.argv = a
         sys.path.insert(0, os.path.dirname(os.path.abspath(a[0])))   # as python does: the script's folder first (the tools import their neighbours)
         runpy.run_path(a[0], run_name='__main__')
     else:
-        if os.name == 'nt':   # opened by double-click, the console window is the app's alone: hide it (from a terminal it stays)
-            import ctypes
-            k = ctypes.windll.kernel32; ids = (ctypes.c_uint * 4)()
-            if k.GetConsoleProcessList(ids, 4) == 1: ctypes.windll.user32.ShowWindow(k.GetConsoleWindow(), 0)
         from gui.app import main as gui
         sys.exit(gui(sys.argv))
 

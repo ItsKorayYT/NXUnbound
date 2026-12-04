@@ -1,5 +1,5 @@
 <p align="center">
-  <img alt="NXUnbound — Native execution. Beyond boundaries." src="docs/brand/banner-hero.png" width="100%">
+  <img alt="NXUnbound" src="docs/brand/banner-hero.png" width="100%">
 </p>
 
 <p align="center">

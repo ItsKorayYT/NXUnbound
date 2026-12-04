@@ -56,6 +56,6 @@ elif sys.platform.startswith('linux'):
     a.binaries = [row for row in a.binaries if keep_linux_binary(row)]
 pyz = PYZ(a.pure)
 # u: unbuffered, so the GUI gets each progress line as it is printed; X utf8: the engine's tools write their tables with open() and no encoding
-exe = EXE(pyz, a.scripts, [('u', None, 'OPTION'), ('X utf8', None, 'OPTION')], exclude_binaries=True, name='nxunbound', console=True, upx=False,
+exe = EXE(pyz, a.scripts, [('u', None, 'OPTION'), ('X utf8', None, 'OPTION')], exclude_binaries=True, name='nxunbound', console=False, upx=False,
           icon=str(ROOT / 'packaging/nxunbound.ico') if sys.platform == 'win32' else None)   # the Mac bundle is a folder, not an .app: no icon there
 coll = COLLECT(exe, a.binaries, a.datas, name='nxunbound', upx=False)

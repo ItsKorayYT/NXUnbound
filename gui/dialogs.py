@@ -5,17 +5,17 @@ import html
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFont
-from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QPainter, QPixmap
+from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
                                QVBoxLayout, QWidget)
 
-from porter import __version__, compat, config
+from porter import __version__, companion, compat, config, qrcode
 from gui.runner import call_json
 from gui.theme import COLORS, STATUS_COLOUR
 
 
-def _badge_html(label, bg, fg='#0A0A0F'):
+def _badge_html(label, bg, fg=COLORS['on_badge']):
     return f'<span style="background:{bg}; color:{fg}; font-weight:700; font-size:11px; padding:2px 8px; border-radius:4px;">&nbsp;{html.escape(label)}&nbsp;</span>'
 
 
@@ -382,3 +382,376 @@ class UpdateDialog(QDialog):
             self.metadata_updated.emit()
         call_json(self, ['compat', 'update', '--url', asset['url'], '--sha256', asset['sha256'],
                          '--version', asset['database_version'], '--json'], done)
+
+
+def _qr_pixmap(text, target_px=196):
+    """Render a crisp QR code QPixmap with a 4-module white quiet zone."""
+    matrix = qrcode.encode_qr(text)
+    n = len(matrix)
+    quiet = 4
+    total = n + quiet * 2
+    scale = max(2, target_px // total)
+    dim = total * scale
+    img = QImage(dim, dim, QImage.Format_RGB32)
+    img.fill(QColor('#FFFFFF'))
+    p = QPainter(img)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor('#0D0E14'))
+    for r, row in enumerate(matrix):
+        y = (r + quiet) * scale
+        for c, dark in enumerate(row):
+            if dark:
+                p.drawRect((c + quiet) * scale, y, scale, scale)
+    p.end()
+    return QPixmap.fromImage(img).scaled(target_px, target_px, Qt.KeepAspectRatio, Qt.FastTransformation)
+
+
+def _fmt_size(b):
+    if b >= (1 << 20):
+        return f'{b / (1 << 20):.2f} MB'
+    if b >= (1 << 10):
+        return f'{b / (1 << 10):.0f} KB'
+    return f'{b} B'
+
+
+class InstallerDialog(QDialog):
+    """Get the NXUnbound Installer companion app onto an Android phone (Wi-Fi QR, USB ADB, or APK file)."""
+    _apk_downloaded = Signal(int)
+
+    def __init__(self, parent=None, device=''):
+        super().__init__(parent)
+        self._device = device or ''
+        self._apk = None
+        self._lan_ips = []
+        self._server = None
+        self._release_url = ''
+        self._busy = False
+        self.setWindowTitle('NXUnbound — Get Phone Installer')
+        self.resize(730, 560)
+        self.setStyleSheet(f'QDialog {{ background-color: {COLORS["canvas"]}; }}')
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 18)
+        root.setSpacing(12)
+
+        hdr = QLabel(
+            f'<span style="font-size:19px; font-weight:700; color:{COLORS["text"]}">Get NXUnbound Installer on your phone</span><br>'
+            f'<span style="font-size:12.5px; color:{COLORS["text_secondary"]}">Install this one-time companion app on Android to open .nxpack game files without USB debugging or ADB.</span>'
+        )
+        hdr.setTextFormat(Qt.RichText)
+        hdr.setWordWrap(True)
+        root.addWidget(hdr)
+
+        # ---- Card 1: Wireless Wi-Fi QR transfer (no USB / no ADB) ----
+        wifi_card = QFrame()
+        wifi_card.setProperty('card', True)
+        wl = QVBoxLayout(wifi_card)
+        wl.setContentsMargins(16, 14, 16, 14)
+        wl.setSpacing(10)
+
+        w_title = QLabel('Wireless over Wi-Fi (recommended — no USB or ADB)')
+        w_title.setObjectName('SectionTitle')
+        wl.addWidget(w_title)
+
+        w_body = QHBoxLayout()
+        w_body.setSpacing(16)
+
+        self.qr_frame = QFrame()
+        self.qr_frame.setFixedSize(212, 212)
+        self.qr_frame.setStyleSheet(
+            f'background:#FFFFFF; border:1px solid {COLORS["border_strong"]}; border-radius:10px;'
+        )
+        ql = QVBoxLayout(self.qr_frame)
+        ql.setContentsMargins(8, 8, 8, 8)
+        self.qr_lbl = QLabel('Preparing…')
+        self.qr_lbl.setAlignment(Qt.AlignCenter)
+        self.qr_lbl.setStyleSheet('color:#172029; background:#FFFFFF; border:none; font-weight:600;')
+        ql.addWidget(self.qr_lbl)
+        w_body.addWidget(self.qr_frame, 0, Qt.AlignTop)
+
+        right = QVBoxLayout()
+        right.setSpacing(8)
+        steps = QLabel(
+            f'<span style="color:{COLORS["text_secondary"]}; font-size:12.5px;">'
+            f'1. Connect your phone to the <b style="color:{COLORS["text"]}">same Wi-Fi</b> as this computer.<br>'
+            f'2. Scan the QR code with your phone camera (or open the link below).<br>'
+            f'3. Tap <b style="color:{COLORS["text"]}">Download APK</b>, then open the downloaded file to install.'
+            f'</span>'
+        )
+        steps.setTextFormat(Qt.RichText)
+        steps.setWordWrap(True)
+        right.addWidget(steps)
+
+        self.ip_row = QWidget()
+        ir = QHBoxLayout(self.ip_row)
+        ir.setContentsMargins(0, 0, 0, 0)
+        ir.setSpacing(8)
+        ir.addWidget(QLabel('Network'))
+        self.ip_combo = QComboBox()
+        self.ip_combo.currentIndexChanged.connect(self._update_qr_url)
+        ir.addWidget(self.ip_combo, 1)
+        self.ip_row.hide()
+        right.addWidget(self.ip_row)
+
+        url_row = QHBoxLayout()
+        url_row.setSpacing(8)
+        self.url_edit = QLineEdit()
+        self.url_edit.setReadOnly(True)
+        self.url_edit.setPlaceholderText('Starting local Wi-Fi link…')
+        self.copy_url_btn = QPushButton('Copy link')
+        self.copy_url_btn.setEnabled(False)
+        self.copy_url_btn.clicked.connect(self._copy_url)
+        url_row.addWidget(self.url_edit, 1)
+        url_row.addWidget(self.copy_url_btn)
+        right.addLayout(url_row)
+
+        self.wifi_status = QLabel(f'<span style="color:{COLORS["accent_soft"]}">Preparing installer APK…</span>')
+        self.wifi_status.setTextFormat(Qt.RichText)
+        self.wifi_status.setWordWrap(True)
+        right.addWidget(self.wifi_status)
+        right.addStretch(1)
+        w_body.addLayout(right, 1)
+        wl.addLayout(w_body)
+        root.addWidget(wifi_card)
+
+        # ---- Card 2: USB (ADB) or Save APK file ----
+        usb_card = QFrame()
+        usb_card.setProperty('card', True)
+        ul = QVBoxLayout(usb_card)
+        ul.setContentsMargins(16, 14, 16, 14)
+        ul.setSpacing(10)
+
+        u_title = QLabel('USB install or manual copy')
+        u_title.setObjectName('SectionTitle')
+        ul.addWidget(u_title)
+
+        self.usb_status = QLabel(f'<span style="color:{COLORS["text_secondary"]}">Checking connected USB devices…</span>')
+        self.usb_status.setTextFormat(Qt.RichText)
+        self.usb_status.setWordWrap(True)
+        ul.addWidget(self.usb_status)
+
+        u_btns = QHBoxLayout()
+        u_btns.setSpacing(8)
+        self.adb_btn = QPushButton('Install on phone (USB)')
+        self.adb_btn.setProperty('variant', 'primary')
+        self.adb_btn.setEnabled(False)
+        self.adb_btn.clicked.connect(self._install_usb)
+        self.refresh_btn = QPushButton('Refresh USB')
+        self.refresh_btn.clicked.connect(self._load_status)
+        self.save_btn = QPushButton('Save APK file…')
+        self.save_btn.setEnabled(False)
+        self.save_btn.clicked.connect(self._save_apk)
+        u_btns.addWidget(self.adb_btn)
+        u_btns.addWidget(self.refresh_btn)
+        u_btns.addWidget(self.save_btn)
+        u_btns.addStretch(1)
+        ul.addLayout(u_btns)
+        root.addWidget(usb_card)
+
+        # ---- Footer ----
+        foot = QHBoxLayout()
+        foot.setSpacing(10)
+        self.apk_meta_lbl = QLabel('')
+        self.apk_meta_lbl.setObjectName('MutedHint')
+        self.apk_meta_lbl.setWordWrap(True)
+        self.open_rel_btn = QPushButton('Open Releases')
+        self.open_rel_btn.hide()
+        self.open_rel_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self._release_url)) if self._release_url else None)
+        close_btn = QPushButton('Close')
+        close_btn.clicked.connect(self.accept)
+        foot.addWidget(self.apk_meta_lbl, 1)
+        foot.addWidget(self.open_rel_btn)
+        foot.addWidget(close_btn)
+        root.addLayout(foot)
+
+        self._apk_downloaded.connect(self._on_phone_downloaded)
+        self._load_status()
+
+    def _stop_server(self):
+        if self._server is not None:
+            try:
+                self._server.stop()
+            except Exception:
+                pass
+            self._server = None
+
+    def done(self, result):
+        self._stop_server()
+        super().done(result)
+
+    def closeEvent(self, event):
+        self._stop_server()
+        super().closeEvent(event)
+
+    def _load_status(self):
+        args = ['installer', 'status', '--json']
+        if self._device:
+            args += ['--device', self._device]
+        call_json(self, args, self._on_status)
+
+    def _on_status(self, st, code):
+        if code or not isinstance(st, dict) or st.get('error'):
+            self.usb_status.setText(f'<span style="color:{COLORS["text_muted"]}">Could not check USB devices.</span>')
+            self._prepare_apk()
+            return
+        self._lan_ips = st.get('lan_ips') or []
+        self._release_url = st.get('release_url') or ''
+        self._populate_ips()
+        self._render_usb_status(st)
+        if st.get('apk'):
+            self._on_apk_ready(st['apk'])
+        else:
+            self._prepare_apk()
+
+    def _populate_ips(self):
+        prev = self.ip_combo.currentText()
+        self.ip_combo.blockSignals(True)
+        self.ip_combo.clear()
+        for ip in self._lan_ips:
+            self.ip_combo.addItem(ip)
+        idx = self.ip_combo.findText(prev)
+        if idx >= 0:
+            self.ip_combo.setCurrentIndex(idx)
+        self.ip_combo.blockSignals(False)
+        self.ip_row.setVisible(len(self._lan_ips) > 1)
+
+    def _render_usb_status(self, st):
+        connected = bool(st.get('device_connected'))
+        model = st.get('device_model') or st.get('device_serial') or 'Android phone'
+        installed = bool(st.get('installed_on_device'))
+        if connected:
+            state_html = (
+                f'<span style="color:{COLORS["ok"]}; font-weight:600;">Already installed</span>'
+                if installed else
+                f'<span style="color:{COLORS["accent_soft"]}">Not installed yet</span>'
+            )
+            self.usb_status.setText(
+                f'<span style="color:{COLORS["ok"]}; font-weight:600;">●</span> '
+                f'<b style="color:{COLORS["text"]}">{html.escape(model)}</b> · {state_html}'
+            )
+            self.adb_btn.setText('Reinstall / Update (USB)' if installed else 'Install on phone (USB)')
+            self.adb_btn.setEnabled(bool(self._apk) and not self._busy)
+        else:
+            hint = 'Connect your phone with USB debugging enabled to install over USB, or use Wi-Fi QR above.'
+            if not st.get('adb_available'):
+                hint = 'ADB tools are not installed yet — use Wi-Fi QR above, or install tools in Setup and tools.'
+            self.usb_status.setText(f'<span style="color:{COLORS["text_muted"]}">{hint}</span>')
+            self.adb_btn.setText('Install on phone (USB)')
+            self.adb_btn.setEnabled(False)
+        self._usb_connected = connected
+
+    def _prepare_apk(self):
+        self.wifi_status.setText(f'<span style="color:{COLORS["accent_soft"]}">Getting NXUnbound Installer APK…</span>')
+        call_json(self, ['installer', 'prepare', '--json'], self._on_prepared)
+
+    def _on_prepared(self, res, code):
+        if code or not isinstance(res, dict) or res.get('error'):
+            msg = (res or {}).get('error') or 'Could not locate or download NXUnbound Installer APK.'
+            self.qr_lbl.setText('Unavailable')
+            self.wifi_status.setText(f'<span style="color:{COLORS["error"]}">{html.escape(msg)}</span>')
+            self.open_rel_btn.setVisible(bool(self._release_url))
+            return
+        self._on_apk_ready(res)
+
+    def _on_apk_ready(self, meta):
+        self._apk = meta
+        self.save_btn.setEnabled(True)
+        if getattr(self, '_usb_connected', False) and not self._busy:
+            self.adb_btn.setEnabled(True)
+        self.apk_meta_lbl.setText(
+            f'{meta.get("download_name") or meta["name"]} · {_fmt_size(meta["size"])} · SHA-256 {meta["sha256"][:12]}…'
+        )
+        self._start_wifi_server()
+
+    def _start_wifi_server(self):
+        if not self._apk:
+            return
+        if self._server is not None and self._server.meta['path'] == self._apk['path']:
+            self._update_qr_url()
+            return
+        self._stop_server()
+        try:
+            self._server = companion.ApkShareServer(
+                self._apk['path'],
+                on_download=lambda count: self._apk_downloaded.emit(count),
+            ).start()
+        except OSError as exc:
+            self.qr_lbl.setText('Server error')
+            self.wifi_status.setText(f'<span style="color:{COLORS["error"]}">Could not start local Wi-Fi transfer: {html.escape(str(exc))}</span>')
+            return
+        self._update_qr_url()
+
+    def _update_qr_url(self):
+        if not self._server:
+            return
+        ip = self.ip_combo.currentText() if self.ip_combo.count() else ''
+        if not ip:
+            self.qr_lbl.setText('No Wi-Fi / LAN')
+            self.url_edit.setText('')
+            self.copy_url_btn.setEnabled(False)
+            self.wifi_status.setText(
+                f'<span style="color:{COLORS["warn"]}">No local network address detected. Connect to Wi-Fi, or use USB / Save APK below.</span>'
+            )
+            return
+        url = self._server.url_for(ip)
+        self.url_edit.setText(url)
+        self.url_edit.setCursorPosition(0)
+        self.copy_url_btn.setEnabled(True)
+        self.qr_lbl.setPixmap(_qr_pixmap(url, 196))
+        if self._server.downloads:
+            self._on_phone_downloaded(self._server.downloads)
+        else:
+            self.wifi_status.setText(
+                f'<span style="color:{COLORS["text_secondary"]}">Ready on local Wi-Fi — waiting for your phone to download…</span>'
+            )
+
+    def _on_phone_downloaded(self, count):
+        suffix = '' if count == 1 else f' ({count}×)'
+        self.wifi_status.setText(
+            f'<span style="color:{COLORS["ok"]}; font-weight:600;">✓ Downloaded to phone{suffix}</span> '
+            f'<span style="color:{COLORS["text_secondary"]}">— open the APK notification on your phone to finish installing.</span>'
+        )
+
+    def _copy_url(self):
+        if self.url_edit.text():
+            QApplication.clipboard().setText(self.url_edit.text())
+            self.wifi_status.setText(f'<span style="color:{COLORS["accent_soft"]}">Link copied to clipboard.</span>')
+
+    def _install_usb(self):
+        if not self._apk or self._busy:
+            return
+        self._busy = True
+        self.adb_btn.setEnabled(False)
+        self.usb_status.setText(f'<span style="color:{COLORS["accent_soft"]}">Installing NXUnbound Installer over USB…</span>')
+        args = ['installer', 'install', '--apk', self._apk['path'], '--json']
+        if self._device:
+            args += ['--device', self._device]
+        def done(res, code):
+            self._busy = False
+            if code or not isinstance(res, dict) or res.get('error'):
+                err = (res or {}).get('error') or 'USB installation failed.'
+                self.usb_status.setText(f'<span style="color:{COLORS["error"]}">{html.escape(err)}</span>')
+                self.adb_btn.setEnabled(True)
+                return
+            self.usb_status.setText(
+                f'<span style="color:{COLORS["ok"]}; font-weight:600;">✓ NXUnbound Installer installed on your phone!</span>'
+            )
+            self.adb_btn.setText('Reinstall / Update (USB)')
+            self.adb_btn.setEnabled(True)
+        call_json(self, args, done)
+
+    def _save_apk(self):
+        if not self._apk:
+            return
+        dest = QFileDialog.getExistingDirectory(self, 'Choose folder to save NXUnbound Installer APK', str(Path.home()))
+        if not dest:
+            return
+        def done(res, code):
+            if code or not isinstance(res, dict) or res.get('error'):
+                QMessageBox.warning(self, 'Save APK Failed', (res or {}).get('error', 'Could not save the APK file.'))
+            else:
+                self.usb_status.setText(
+                    f'<span style="color:{COLORS["ok"]}">Saved {html.escape(Path(res["path"]).name)} — copy it to your phone and tap to install.</span>'
+                )
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(res['path']).parent)))
+        call_json(self, ['installer', 'save', dest, '--json'], done)

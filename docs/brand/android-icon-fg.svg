@@ -1,22 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="NXUnbound Android Icon Foreground">
-  <defs>
-    <linearGradient id="afg_accent" x1="0" y1="1" x2="1" y2="0">
-      <stop offset="0%" stop-color="#7C3AED"/>
-      <stop offset="55%" stop-color="#8B5CF6"/>
-      <stop offset="100%" stop-color="#C4B5FD"/>
-    </linearGradient>
-    <linearGradient id="afg_frame" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#F4F4FA"/>
-      <stop offset="100%" stop-color="#A8A8C2"/>
-    </linearGradient>
-  </defs>
-  <!-- Centered inside Android Adaptive Icon 66dp safe zone (scaled to 0.62 around 256,256) -->
-  <g transform="translate(97.28 97.28) scale(0.62)">
-    <path d="M 122 214 L 122 146 Q 122 122 146 122 L 268 122" fill="none" stroke="url(#afg_frame)" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.92"/>
-    <path d="M 390 298 L 390 366 Q 390 390 366 390 L 146 390 Q 122 390 122 366 L 122 292" fill="none" stroke="url(#afg_frame)" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.45"/>
-    <path d="M 152 344 L 152 178 L 288 334 L 288 260" fill="none" stroke="#F4F4FA" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M 220 336 L 392 128" fill="none" stroke="url(#afg_accent)" stroke-width="34" stroke-linecap="round"/>
-    <path d="M 322 124 L 396 124 L 396 198" fill="none" stroke="url(#afg_accent)" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="392" cy="128" r="8" fill="#F5F3FF"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108" role="img" aria-label="NXUnbound">
+  <defs><linearGradient id="n" x1="0" y1="1" x2="1" y2="0"><stop offset="0%" stop-color="#7C3AED"/><stop offset="55%" stop-color="#A78BFA"/><stop offset="100%" stop-color="#C4B5FD"/></linearGradient></defs>
+  <g transform="translate(18 22)"><path fill="url(#n)" d="M17 49 24 15h8l10 19 4-19h9l-7 34h-8L30 30l-4 19z"/></g>
 </svg>

@@ -121,8 +121,15 @@ def select_release(releases, current_version=__version__, channel='stable', plat
     stem = f'nxunbound-v{tag.lstrip("vV")}-{plat}'
     asset = next((assets[name] for name in (stem + '.zip', stem + '.AppImage')
                   if plat and name in assets and assets[name]['sha256']), None)
-    return dict(result, latest_version=tag.lstrip('vV'), published_at=release.get('published_at', ''),
-                update_available=version > current, asset=asset,
+    ver_tag = tag.lstrip('vV')
+    installer_asset = next(
+        (assets[name] for name in (f'NXUnboundInstaller-v{ver_tag}.apk', 'NXUnboundInstaller.apk')
+         if name in assets and assets[name]['sha256']),
+        next((a for name, a in assets.items()
+              if name.startswith('NXUnboundInstaller') and name.endswith('.apk') and a['sha256']), None),
+    )
+    return dict(result, latest_version=ver_tag, published_at=release.get('published_at', ''),
+                update_available=version > current, asset=asset, installer_asset=installer_asset,
                 html_url=f'https://github.com/{repo}/releases/tag/{urllib.parse.quote(tag, safe="")}' if repo else '',
                 changelog=(release.get('body') or '').strip())
 
@@ -154,15 +161,34 @@ def _expected_sha256(value):
 
 def download_verified_release(asset_url, dest_dir, expected_sha256=''):
     """Stream the archive and expose it only after successful digest verification."""
+    return _download_verified_asset(
+        asset_url, dest_dir, expected_sha256,
+        pattern=r'[A-Za-z0-9][A-Za-z0-9._+-]*\.(?:zip|AppImage)',
+        type_error='The release asset must be a ZIP or AppImage archive.',
+        overwrite=False,
+    )
+
+
+def download_verified_apk(asset_url, dest_dir, expected_sha256='', *, overwrite=True):
+    """Stream an Android APK release asset and expose it only after SHA-256 verification."""
+    return _download_verified_asset(
+        asset_url, dest_dir, expected_sha256,
+        pattern=r'[A-Za-z0-9][A-Za-z0-9._+-]*\.apk',
+        type_error='The release asset must be an Android APK.',
+        overwrite=overwrite,
+    )
+
+
+def _download_verified_asset(asset_url, dest_dir, expected_sha256, *, pattern, type_error, overwrite):
     expected = _expected_sha256(expected_sha256)
     url = _require_https(asset_url)
     name = urllib.parse.unquote(url.path.rsplit('/', 1)[-1])
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]*\.(?:zip|AppImage)', name, re.I):
-        raise ValueError('The release asset must be a ZIP or AppImage archive.')
+    if not re.fullmatch(pattern, name, re.I):
+        raise ValueError(type_error)
     dest = Path(dest_dir).resolve()
     dest.mkdir(parents=True, exist_ok=True)
     final = dest / name
-    if final.exists():
+    if final.exists() and not overwrite:
         raise FileExistsError(f'A file already exists at {final}. Choose another folder.')
     partial = None
     digest = hashlib.sha256()
@@ -175,7 +201,9 @@ def download_verified_release(asset_url, dest_dir, expected_sha256=''):
                     out.write(chunk)
         if digest.hexdigest() != expected:
             raise ValueError(f'SHA-256 verification failed for {name}.')
-        if os.name == 'nt':
+        if overwrite:
+            partial.replace(final)
+        elif os.name == 'nt':
             partial.rename(final)
         else:
             os.link(partial, final)

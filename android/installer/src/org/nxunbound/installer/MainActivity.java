@@ -35,22 +35,27 @@ public final class MainActivity extends Activity implements InstallerSession.Lis
     private static final int REQ_DATA_IMPORT = 5103;
     private static final int REQ_UNKNOWN_SOURCES = 5104;
 
-    private static final int BG_CANVAS = Color.parseColor("#0A0A0F");
-    private static final int BG_SURFACE = Color.parseColor("#12121A");
-    private static final int BG_ELEVATED = Color.parseColor("#191924");
-    private static final int BORDER_SUBTLE = Color.parseColor("#262638");
-    private static final int ACCENT = Color.parseColor("#8B5CF6");
-    private static final int ACCENT_SOFT = Color.parseColor("#A78BFA");
-    private static final int TEXT_PRIMARY = Color.parseColor("#F4F4F8");
-    private static final int TEXT_MUTED = Color.parseColor("#9CA3AF");
-    private static final int COLOR_OK = Color.parseColor("#22C55E");
+    private static final int BG_CANVAS = Color.parseColor("#0D0E14");
+    private static final int BG_SURFACE = Color.parseColor("#161822");
+    private static final int BG_ELEVATED = Color.parseColor("#1D202D");
+    private static final int BORDER_SUBTLE = Color.parseColor("#2A2E40");
+    private static final int ACCENT = Color.parseColor("#7C3AED");
+    private static final int ACCENT_SOFT = Color.parseColor("#B49CFC");
+    private static final int TEXT_ON_ACCENT = Color.parseColor("#FFFFFF");
+    private static final int TEXT_PRIMARY = Color.parseColor("#F2F3F8");
+    private static final int TEXT_MUTED = Color.parseColor("#A0A5BA");
+    private static final int COLOR_OK = Color.parseColor("#34D399");
     private static final int COLOR_WARN = Color.parseColor("#FBBF24");
-    private static final int COLOR_ERR = Color.parseColor("#EF4444");
+    private static final int COLOR_ERR = Color.parseColor("#F87171");
 
     private LinearLayout previewCard;
     private ImageView artView;
     private TextView gameTitle;
     private TextView gameMeta;
+    private Button detailsBtn;
+    private Uri displayedUri;
+    private TextView heading;
+    private TextView subheading;
     private TextView storageMeta;
     private TextView compatBadge;
 
@@ -191,6 +196,11 @@ public final class MainActivity extends Activity implements InstallerSession.Lis
 
         boolean hasPrev = st.preview != null;
         previewCard.setVisibility(hasPrev ? View.VISIBLE : View.GONE);
+        if (!java.util.Objects.equals(displayedUri, st.sourceUri)) {
+            displayedUri = st.sourceUri;
+            gameMeta.setVisibility(View.GONE);
+            detailsBtn.setText("Show package details");
+        }
         if (hasPrev) {
             bindPreview(st.preview);
         }
@@ -201,9 +211,17 @@ public final class MainActivity extends Activity implements InstallerSession.Lis
             || st.state == InstallerSession.State.WAITING_USER_INSTALL
             || st.state == InstallerSession.State.HANDING_OFF_DATA;
 
-        statusCard.setVisibility(st.state == InstallerSession.State.EMPTY ? View.GONE : View.VISIBLE);
+        boolean complete = st.state == InstallerSession.State.COMPLETE;
+        compatBadge.setVisibility(complete ? View.GONE : View.VISIBLE);
+        storageMeta.setVisibility(complete ? View.GONE : View.VISIBLE);
+        statusCard.setVisibility(st.state == InstallerSession.State.EMPTY || st.state == InstallerSession.State.READY
+            ? View.GONE : View.VISIBLE);
+        heading.setText(st.state == InstallerSession.State.COMPLETE ? "Game installed" :
+            hasPrev ? "Your game package" : "Install a game");
+        subheading.setVisibility(hasPrev || busy ? View.GONE : View.VISIBLE);
         statusTitle.setText(st.stage);
         statusMsg.setText(st.message);
+        statusMsg.setVisibility(android.text.TextUtils.isEmpty(st.message) ? View.GONE : View.VISIBLE);
 
         if (st.state == InstallerSession.State.ERROR) {
             statusTitle.setTextColor(COLOR_ERR);
@@ -232,13 +250,17 @@ public final class MainActivity extends Activity implements InstallerSession.Lis
             speedText.setText("");
         }
 
-        pickBtn.setEnabled(!busy);
-        pickBtn.setText(hasPrev ? "Select Another .nxpack" : "Select .nxpack File");
+        speedText.setVisibility(speedText.length() == 0 ? View.GONE : View.VISIBLE);
+        pickBtn.setVisibility(busy ? View.GONE : View.VISIBLE);
+        pickBtn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(hasPrev ? BG_ELEVATED : ACCENT));
+        pickBtn.setTextColor(hasPrev ? TEXT_PRIMARY : TEXT_ON_ACCENT);
+        pickBtn.setText(hasPrev ? "Choose another file" : "Choose .nxpack file");
 
         boolean canInstall = hasPrev && !busy && !signerMismatchBlocked && !downgradeBlocked && !storageBlocked
             && st.state != InstallerSession.State.COMPLETE;
-        installBtn.setVisibility(hasPrev && st.state != InstallerSession.State.COMPLETE ? View.VISIBLE : View.GONE);
+        installBtn.setVisibility(hasPrev && !busy && st.state != InstallerSession.State.COMPLETE ? View.VISIBLE : View.GONE);
         installBtn.setEnabled(canInstall);
+        installBtn.setAlpha(canInstall ? 1f : 0.55f);
 
         verifyBtn.setVisibility(hasPrev && !busy && st.state != InstallerSession.State.COMPLETE ? View.VISIBLE : View.GONE);
         cancelBtn.setVisibility(busy ? View.VISIBLE : View.GONE);
@@ -286,7 +308,7 @@ public final class MainActivity extends Activity implements InstallerSession.Lis
             if (installedSigner != null && !installedSigner.equalsIgnoreCase(p.signerSha256)) {
                 signerMismatchBlocked = true;
                 compatBadge.setTextColor(COLOR_ERR);
-                compatBadge.setText("Blocked: installed app uses a different signing key. Never auto-uninstalls (protects saves).");
+                compatBadge.setText("This pack uses a different signing key from the installed game. Rebuild with the original key to keep your saves.");
                 installBtn.setText("Signing Key Mismatch");
             } else if (p.versionCode < installedCode) {
                 downgradeBlocked = true;
@@ -295,7 +317,7 @@ public final class MainActivity extends Activity implements InstallerSession.Lis
                 installBtn.setText("Version Downgrade Blocked");
             } else {
                 compatBadge.setTextColor(COLOR_OK);
-                compatBadge.setText("Existing installation detected (same signer) — updating preserves saves and settings.");
+                compatBadge.setText("Updating this installation keeps your saves and settings.");
                 installBtn.setText("Update Game");
             }
         } catch (PackageManager.NameNotFoundException notInstalled) {
@@ -304,7 +326,7 @@ public final class MainActivity extends Activity implements InstallerSession.Lis
                 compatBadge.setText("Not enough free storage on device to install and unpack this game.");
             } else {
                 compatBadge.setTextColor(ACCENT_SOFT);
-                compatBadge.setText("New installation · Offline · No ADB required");
+                compatBadge.setText("Ready for a new installation.");
             }
             installBtn.setText("Install Game");
         }
@@ -330,31 +352,45 @@ public final class MainActivity extends Activity implements InstallerSession.Lis
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, (int) (28 * dp), pad, pad);
+        root.setPadding(pad, pad, pad, pad);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return insets;
+            });
+        }
         scroll.addView(root);
 
-        TextView kicker = new TextView(this);
-        kicker.setText("NXUNBOUND");
-        kicker.setTextColor(ACCENT_SOFT);
-        kicker.setTextSize(12f);
-        kicker.setTypeface(Typeface.DEFAULT_BOLD);
-        kicker.setLetterSpacing(0.14f);
-        root.addView(kicker);
+        LinearLayout brand = new LinearLayout(this);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView mark = new ImageView(this);
+        mark.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
+        brand.addView(mark, new LinearLayout.LayoutParams((int) (38 * dp), (int) (38 * dp)));
+        TextView name = new TextView(this);
+        name.setText("NXUnbound Installer");
+        name.setTextColor(TEXT_PRIMARY);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setTextSize(17);
+        name.setPadding((int) (10 * dp), 0, 0, 0);
+        brand.addView(name);
+        root.addView(brand);
 
-        TextView heading = new TextView(this);
-        heading.setText("NXUnbound Installer");
+        heading = new TextView(this);
         heading.setTextColor(TEXT_PRIMARY);
-        heading.setTextSize(26f);
+        heading.setTextSize(32);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
-        heading.setPadding(0, (int) (4 * dp), 0, (int) (4 * dp));
+        heading.setPadding(0, (int) (36 * dp), 0, (int) (14 * dp));
         root.addView(heading);
 
-        TextView sub = new TextView(this);
-        sub.setText("Install your converted .nxpack games directly on Android — completely offline, with no ADB or root.");
-        sub.setTextColor(TEXT_MUTED);
-        sub.setTextSize(14f);
-        sub.setPadding(0, 0, 0, (int) (18 * dp));
-        root.addView(sub);
+        subheading = new TextView(this);
+        subheading.setText("Choose the .nxpack file you copied from your computer. You can review the game and its storage needs before installing.");
+        subheading.setTextColor(TEXT_MUTED);
+        subheading.setTextSize(16);
+        subheading.setPadding(0, 0, 0, (int) (22 * dp));
+        root.addView(subheading);
 
         // Preview card
         previewCard = makeCard(dp);
@@ -378,7 +414,7 @@ public final class MainActivity extends Activity implements InstallerSession.Lis
         gameMeta.setTextColor(TEXT_MUTED);
         gameMeta.setTextSize(12.5f);
         gameMeta.setPadding(0, (int) (4 * dp), 0, 0);
-        titleCol.addView(gameMeta);
+
         topRow.addView(titleCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         previewCard.addView(topRow);
 
@@ -392,6 +428,18 @@ public final class MainActivity extends Activity implements InstallerSession.Lis
         compatBadge.setTextSize(13f);
         compatBadge.setTypeface(Typeface.DEFAULT_BOLD);
         previewCard.addView(compatBadge);
+        detailsBtn = makeButton("Show package details", BG_SURFACE, ACCENT_SOFT, dp);
+        detailsBtn.setOnClickListener(v -> {
+            boolean show = gameMeta.getVisibility() != View.VISIBLE;
+            gameMeta.setVisibility(show ? View.VISIBLE : View.GONE);
+            detailsBtn.setText(show ? "Hide package details" : "Show package details");
+        });
+        LinearLayout.LayoutParams detailsLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        detailsLp.topMargin = (int) (12 * dp);
+        previewCard.addView(detailsBtn, detailsLp);
+        gameMeta.setVisibility(View.GONE);
+        previewCard.addView(gameMeta);
         root.addView(previewCard, cardMargin(dp));
 
         // Status & progress card
@@ -400,6 +448,7 @@ public final class MainActivity extends Activity implements InstallerSession.Lis
         statusTitle = new TextView(this);
         statusTitle.setTextColor(TEXT_PRIMARY);
         statusTitle.setTextSize(16f);
+        statusTitle.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         statusTitle.setTypeface(Typeface.DEFAULT_BOLD);
         statusCard.addView(statusTitle);
 
@@ -424,18 +473,18 @@ public final class MainActivity extends Activity implements InstallerSession.Lis
         root.addView(statusCard, cardMargin(dp));
 
         // Action buttons
-        installBtn = makeButton("Install Game", ACCENT, TEXT_PRIMARY, dp);
+        installBtn = makeButton("Install Game", ACCENT, TEXT_ON_ACCENT, dp);
         installBtn.setVisibility(View.GONE);
         installBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { onInstallClicked(); }
         });
         root.addView(installBtn, btnMargin(dp));
 
-        launchBtn = makeButton("Launch Game", COLOR_OK, Color.parseColor("#0A0A0F"), dp);
+        launchBtn = makeButton("Open game", ACCENT, TEXT_ON_ACCENT, dp);
         launchBtn.setVisibility(View.GONE);
         root.addView(launchBtn, btnMargin(dp));
 
-        verifyBtn = makeButton("Verify Archive Integrity", BG_ELEVATED, TEXT_PRIMARY, dp);
+        verifyBtn = makeButton("Check file integrity", BG_ELEVATED, TEXT_PRIMARY, dp);
         verifyBtn.setVisibility(View.GONE);
         verifyBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { InstallerSession.get().verifyIntegrity(getApplicationContext()); }
@@ -449,7 +498,7 @@ public final class MainActivity extends Activity implements InstallerSession.Lis
         });
         root.addView(cancelBtn, btnMargin(dp));
 
-        pickBtn = makeButton("Select .nxpack File", ACCENT, TEXT_PRIMARY, dp);
+        pickBtn = makeButton("Select .nxpack File", ACCENT, TEXT_ON_ACCENT, dp);
         pickBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openPicker(); }
         });
@@ -496,7 +545,10 @@ public final class MainActivity extends Activity implements InstallerSession.Lis
         bg.setColor(bgColor);
         bg.setCornerRadius(10 * dp);
         bg.setStroke((int) Math.max(1, dp), BORDER_SUBTLE);
-        b.setBackground(bg);
+        android.content.res.ColorStateList ripple =
+            android.content.res.ColorStateList.valueOf(Color.argb(40, 238, 242, 246));
+        b.setBackground(new android.graphics.drawable.RippleDrawable(ripple, bg, null));
+        b.setMinHeight((int) (48 * dp));
         b.setPadding((int) (16 * dp), (int) (13 * dp), (int) (16 * dp), (int) (13 * dp));
         return b;
     }

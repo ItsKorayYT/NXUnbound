@@ -291,6 +291,11 @@ def package_frozen(ver, commit, tree, src_archive, from_worktree, live_https=Fal
         for f in tracked(tree, asset_dir):
             (APP / f).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / f, APP / f)
+    # Bundle the companion Android Installer APK beside the desktop app when built so Wi-Fi/USB install works offline.
+    for cand in (DIST / f'NXUnboundInstaller-{ver}.apk', DIST / 'NXUnboundInstaller.apk'):
+        if cand.is_file():
+            shutil.copy2(cand, APP / f'NXUnboundInstaller-{ver}.apk')
+            break
     (APP / 'VERSION').write_text(f'{ver} ({short_sha})\n', encoding='utf-8')
     deps_txt = python_deps_manifest()
     (APP / 'BUILD_PYTHON_DEPS.txt').write_text(deps_txt, encoding='utf-8')

@@ -164,6 +164,19 @@ def _parser():
     nxpc.add_argument('--version-code', type=int, default=1, help='APK versionCode integer')
     nxpc.add_argument('--artwork', default='', help='optional PNG artwork path')
     nxpc.add_argument('--json', action='store_true')
+
+    ci = sub.add_parser('installer', help='get NXUnbound Installer APK onto your Android phone (Wi-Fi QR, ADB USB, or save APK)')
+    cis = ci.add_subparsers(dest='installer_cmd', required=True)
+    ci_st = cis.add_parser('status', help='check local installer APK availability, connected ADB devices, and LAN addresses')
+    ci_st.add_argument('--device', default=''); ci_st.add_argument('--json', action='store_true')
+    ci_pr = cis.add_parser('prepare', help='locate, download (verified), or build the NXUnbound Installer APK')
+    ci_pr.add_argument('--no-download', action='store_true'); ci_pr.add_argument('--no-build', action='store_true'); ci_pr.add_argument('--json', action='store_true')
+    ci_sv = cis.add_parser('save', help='save NXUnbound Installer APK to a destination folder')
+    ci_sv.add_argument('dest', nargs='?', default='.'); ci_sv.add_argument('--json', action='store_true')
+    ci_in = cis.add_parser('install', help='install NXUnbound Installer APK onto a connected phone over ADB')
+    ci_in.add_argument('--device', default=''); ci_in.add_argument('--apk', default=''); ci_in.add_argument('--json', action='store_true')
+    ci_sr = cis.add_parser('serve', help='serve NXUnbound Installer APK over local Wi-Fi until interrupted')
+    ci_sr.add_argument('--port', type=int, default=0); ci_sr.add_argument('--apk', default='')
     return ap
 
 
@@ -516,6 +529,54 @@ def cmd_nxpack(a):
     return 0
 
 
+def cmd_installer(a):
+    from porter import companion
+    try:
+        if a.installer_cmd == 'status':
+            res = companion.status(device=a.device)
+        elif a.installer_cmd == 'prepare':
+            res = companion.ensure_apk(allow_download=not a.no_download, allow_build=not a.no_build)
+        elif a.installer_cmd == 'save':
+            res = companion.save_apk(a.dest)
+        elif a.installer_cmd == 'install':
+            res = companion.install_via_adb(device=a.device, apk_path=a.apk or None)
+        else:
+            meta = companion.ensure_apk() if not a.apk else {'path': a.apk}
+            ips = companion.lan_ipv4_addresses() or ['127.0.0.1']
+            with companion.ApkShareServer(meta['path'], port=a.port, on_download=lambda n: print(f'Downloaded to phone ({n})', flush=True)) as srv:
+                print('Open on your phone (same Wi-Fi):')
+                for ip in ips:
+                    print(f'  {srv.url_for(ip)}')
+                print('Press Ctrl+C to stop.', flush=True)
+                try:
+                    import time
+                    while True:
+                        time.sleep(0.5)
+                except KeyboardInterrupt:
+                    return 0
+    except (RuntimeError, OSError, ValueError) as e:
+        if getattr(a, 'json', False):
+            _print_json({'error': str(e)})
+        else:
+            print(e, file=sys.stderr)
+        return 1
+    if getattr(a, 'json', False):
+        _print_json(res)
+    elif a.installer_cmd == 'status':
+        apk = res.get('apk')
+        print(f'APK: {apk["path"]} ({apk["size"]:,} bytes, {apk["source"]})' if apk else 'APK: not downloaded yet (run `porter installer prepare`)')
+        if res.get('device_connected'):
+            inst = 'installed' if res.get('installed_on_device') else 'not installed'
+            print(f'USB device: {res["device_model"]} ({inst})')
+        if res.get('lan_ips'):
+            print(f'LAN IP: {", ".join(res["lan_ips"])}')
+    elif a.installer_cmd in ('prepare', 'save'):
+        print(f'{res["path"]} ({res["size"]:,} bytes, sha256={res["sha256"][:16]}…)')
+    elif a.installer_cmd == 'install':
+        print(f'Installed {res["package"]} on {res["device"]}')
+    return 0
+
+
 def main(argv):
     if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')   # game names and progress bars on a Windows console
     a = _parser().parse_args(argv)
@@ -524,5 +585,5 @@ def main(argv):
         'install': cmd_install, 'devices': cmd_devices, 'tools': cmd_tools, 'config': cmd_config,
         'saves': cmd_saves, 'driver': cmd_driver, 'host': cmd_driver,
         'deviceinfo': cmd_deviceinfo, 'recommend': cmd_recommend, 'compat': cmd_compat, 'update': cmd_update,
-        'diagnostics': cmd_diagnostics, 'nxpack': cmd_nxpack,
+        'diagnostics': cmd_diagnostics, 'nxpack': cmd_nxpack, 'installer': cmd_installer,
     }[a.cmd](a)

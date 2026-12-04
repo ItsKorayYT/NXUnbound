@@ -1,11 +1,6 @@
 # NXUnbound Brand & UI Style Guide
 
-**Project Name:** NXUnbound  
-**Tagline:** *Native execution. Beyond boundaries.*
-
-NXUnbound is a dark-first, precision-engineered open-source tool. Its visual identity balances low-level systems credibility with calm, modern usability—clean dark neutral surfaces, subtle violet accents, high-contrast typography, and zero noisy emulator chrome.
-
----
+The NXUnbound desktop app and Android installer use a violet N on an obsidian dark tile. The same mark appears on launchers, documentation and release artwork.
 
 ## 1. Logo & Icon Assets
 
@@ -20,73 +15,35 @@ All master assets are authored as clean vectors in [`docs/brand/`](brand/) and m
 | **README Hero Banner** | [`docs/brand/banner-hero.svg`](brand/banner-hero.svg) | [`docs/brand/banner-hero.png`](brand/banner-hero.png) (1280×360) | Repository README header |
 | **GitHub Social Preview** | [`docs/brand/social-preview.svg`](brand/social-preview.svg) | [`docs/brand/social-preview.png`](brand/social-preview.png) (1280×640) | GitHub repository social card |
 
-### Logo Construction & Clear Space
-- The NXUnbound mark pairs an **open architectural frame** (representing platform constraints) with a **violet geometric execution vector** cutting cleanly past the upper-right boundary.
-- Keep clear space equal to at least **25% of the mark height** on all sides.
-- Minimum recommended display size: `16×16 px` for the simplified mark, `180 px` width for the full horizontal wordmark.
-- **Do not** recolor the violet vector into neon/rainbow gradients, distort aspect ratios, add drop shadows behind the wordmark, or place the dark wordmark on light surfaces.
+### Logo construction
 
----
+The mark is a single slanted N with a broad diagonal. Keep it square when scaling. Use the symbol alone for launcher icons and the horizontal wordmark where the product name needs to be visible.
 
-## 2. Color Palette
+## 2. App colors
 
-NXUnbound uses a dark-neutral obsidian foundation with a restrained violet accent. Accent color is reserved for primary actions, active navigation/tabs, focused inputs, progress fills, and key highlights.
+| Color | Use |
+|---|---|
+| Obsidian `#0D0E14` | Workspace and installer canvas |
+| Midnight `#12141C` | Navigation rail |
+| Charcoal `#161822` | Brand tile and card surfaces |
+| Elevated `#1D202D` | Inputs, wells and tables |
+| Off-white `#F2F3F8` | Primary text and dark-surface wordmark |
+| Violet `#7C3AED` / `#8B5CF6` | Brand mark, focus states and primary actions |
+| Lavender `#B49CFC` | Links, highlights and selected options |
 
-| Token | Hex / RGBA | Usage |
-|---|---|---|
-| `bg-canvas` | `#0A0A0F` | Main desktop canvas, banner base |
-| `bg-surface` | `#12121A` | Sidebar rail, cards, Android pause menu panel (`rgba(11, 11, 16, 0.95)`) |
-| `bg-elevated` | `#191924` | Input fields, recessed wells, hover states, table headers |
-| `bg-control` | `#242434` | Secondary buttons, inactive segmented tracks, off toggle tracks |
-| `border-subtle` | `#262638` | Card hairlines, table rules, dividers |
-| `border-strong` | `#36364F` | Hover borders, active control outlines |
-| `accent-primary` | `#8B5CF6` | Primary CTA, active tab pill, switch ON state, progress bar fill |
-| `accent-hover` | `#7C3AED` | Primary button pressed / hover depth |
-| `accent-soft` | `#A78BFA` | Inline highlights, links, Resume label, wordmark accent |
-| `accent-wash` | `rgba(139, 92, 246, 0.16)` | Selected nav pill, focused row highlight, soft badges |
-| `text-primary` | `#F4F4F8` | Headings, primary labels, active controls |
-| `text-secondary` | `#A1A1B5` | Helper copy, inactive labels, metadata |
-| `text-muted` | `#6E6E85` | Placeholders, disabled text, timestamps |
-| `status-ok` | `#34D399` | Playable status, checkmarks, on-time frametime bars |
-| `status-warn` | `#FBBF24` | WIP / Experimental / Boots status, amber late frametime bars |
-| `status-error` | `#F87171` | Errors, thermal warning, dropped frametime bars |
-| `status-info` | `#60A5FA` | Informational hints and neutral telemetry |
+## 3. Typography and controls
 
----
+Use the system sans-serif for labels and headings. Reserve monospace for logs and identifiers. Pair status colors with text. Keep the desktop build action visible while the user scrolls. Keep essential game, package, output and preset controls directly visible, and reveal advanced tuning only when the Custom preset is selected.
 
-## 3. Typography
-
-- **UI Sans-Serif (Desktop & Docs):** `'Inter'`, `'Segoe UI'`, `-apple-system`, `BlinkMacSystemFont`, `'Helvetica Neue'`, `sans-serif`
-- **Monospace (Logs, Title IDs, CLI):** `'JetBrains Mono'`, `'Cascadia Code'`, `'Consolas'`, `'Menlo'`, `monospace`
-- **Android In-Game Overlay:** Crisp bitmap font (`assets/font/ui.bin` / clean-room `pixel_font_latin1.h`), integer-scaled for zero subpixel blur and zero runtime shader overhead.
-
-### Scale (Desktop)
-- **Page Title:** `20px`, SemiBold (`600`), `#F4F4F8`
-- **Section / Card Title:** `13px`, SemiBold (`600`), uppercase or crisp sentence case, `#F4F4F8`
-- **Body / Form Labels:** `13px`, Regular (`400`), `#D8D8E6`
-- **Helper / Metadata:** `12px`, Regular (`400`), `#A1A1B5`
-- **Log / Monospace:** `12px` (`9pt`), Regular, line-height `1.45`
-
----
-
-## 4. Spacing, Elevation & Surface Hierarchy
-
-- **Base Grid:** `4px` increments (`8px` tight, `12px` control gap, `16px` card padding, `20px` section gap).
-- **Border Radius:** `12px` cards & modal panels, `8px` buttons & inputs, `6px` badges & inner pills, `999px` toggles & status dots.
-- **Elevation:** Communicated through subtle surface luminance steps (`#0A0A0F` → `#12121A` → `#191924`) and `1px` crisp borders (`#262638`) rather than heavy drop shadows.
-- **Progressive Disclosure:** Keep the primary porting workflow focused on Game Input → Core Options → Build & Install. Power-user options (custom package, versionCode offset, RomFS path overrides, custom Vulkan `.so`, debug flags) live cleanly in a collapsible **Advanced & Packaging Options** section.
-
----
-
-## 5. Android Overlay Principles
+## 4. Android Overlay Principles
 
 - **Zero gameplay overhead:** Panel chrome is software-rasterized only when the pause menu opens or changes state; active gameplay renders only the minimal HUD/gamepad quads.
 - **Minimal visual noise:** The FPS/frametime HUD uses a restrained obsidian backdrop with crisp tabular digits and muted semantic graph bars (`#34D399` / `#FBBF24` / `#F87171`).
-- **Cohesive touch & controller UX:** Same `#0B0B10` surface + `#8B5CF6` purple accent language as the desktop app, with unmistakable focus highlights for both touch and physical gamepads.
+- **Cohesive touch & controller UX:** The in-game overlay uses a `#0B0B10` surface and `#8B5CF6` accent with focus highlights for both touch and physical gamepads.
 
 ---
 
-## 6. Regenerating Raster Assets
+## 5. Regenerating Raster Assets
 
 After updating any SVG in `docs/brand/`, regenerate the exported PNG and Windows ICO files with:
 
