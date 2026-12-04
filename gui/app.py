@@ -4,7 +4,7 @@
 #   Setup & Tools inspect required toolchains (porter doctor), one-click tool downloads (porter tools --download), and saved settings (porter.config)
 #   Game Library  searchable catalog of supported Android profiles (porter profiles --json)
 #   Save Manager  transfer game saves between an Android device and this PC (porter saves)
-import html, os, time
+import html, os, sys, time
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl
@@ -1989,11 +1989,84 @@ class Window(QMainWindow):
 
 
 
+def _set_windows_app_id():
+    if sys.platform != 'win32':
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('org.nxunbound.desktop')
+    except Exception:
+        pass
+
+
+def _find_app_ico():
+    gui_dir = Path(__file__).resolve().parent
+    for cand in (gui_dir / 'nxunbound.ico', gui_dir.parent / 'packaging' / 'nxunbound.ico'):
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _load_app_icon():
+    ico_path = _find_app_ico()
+    if ico_path is not None:
+        ic = QIcon(str(ico_path))
+        if not ic.isNull():
+            return ic, ico_path
+    png_path = Path(__file__).resolve().parent / 'icon.png'
+    ic = QIcon()
+    if png_path.is_file():
+        pm = QPixmap(str(png_path))
+        if not pm.isNull():
+            for sz in (16, 24, 32, 48, 64, 128, 256):
+                ic.addPixmap(pm.scaled(sz, sz, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+    return ic, None
+
+
+def _apply_windows_taskbar_icon(window, ico_path):
+    """Apply native multi-size Win32 HICONs to both HWND and window class for crisp Windows 10/11 taskbar icons."""
+    if sys.platform != 'win32' or ico_path is None:
+        return
+    try:
+        import ctypes
+        u32 = ctypes.windll.user32
+        u32.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        u32.LoadImageW.restype = ctypes.c_void_p
+        u32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p]
+        u32.SendMessageW.restype = ctypes.c_ssize_t
+        set_cls = getattr(u32, 'SetClassLongPtrW', u32.SetClassLongW)
+        set_cls.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+        set_cls.restype = ctypes.c_void_p
+
+        hwnd = ctypes.c_void_p(int(window.winId()))
+        IMAGE_ICON, LR_LOADFROMFILE, WM_SETICON = 1, 0x0010, 0x0080
+        ICON_SMALL, ICON_BIG, GCLP_HICON, GCLP_HICONSM = 0, 1, -14, -34
+        big_w, big_h = u32.GetSystemMetrics(11), u32.GetSystemMetrics(12)
+        sm_w, sm_h = u32.GetSystemMetrics(49), u32.GetSystemMetrics(50)
+        h_big = u32.LoadImageW(None, str(ico_path), IMAGE_ICON, big_w, big_h, LR_LOADFROMFILE)
+        h_sm = u32.LoadImageW(None, str(ico_path), IMAGE_ICON, sm_w, sm_h, LR_LOADFROMFILE)
+        if h_big:
+            u32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, ctypes.c_void_p(h_big))
+            set_cls(hwnd, GCLP_HICON, ctypes.c_void_p(h_big))
+        if h_sm:
+            u32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, ctypes.c_void_p(h_sm))
+            set_cls(hwnd, GCLP_HICONSM, ctypes.c_void_p(h_sm))
+        window._win32_hicons = (h_big, h_sm)
+    except Exception:
+        pass
+
+
 def main(argv):
+    _set_windows_app_id()
     app = QApplication(argv)
     app.setApplicationName('NXUnbound')
     apply_theme(app)
-    app.setWindowIcon(QIcon(str(Path(__file__).parent / 'icon.png')))
+    app_icon, ico_path = _load_app_icon()
+    if not app_icon.isNull():
+        app.setWindowIcon(app_icon)
     w = Window()
+    if not app_icon.isNull():
+        w.setWindowIcon(app_icon)
     w.show()
+    _apply_windows_taskbar_icon(w, ico_path)
     return app.exec()

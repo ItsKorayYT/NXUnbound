@@ -29,7 +29,7 @@ def pypi_sources():
         name, version = line.split('==', 1)
         if name.lower() in QT_FOR_PYTHON:
             continue
-        req = Request(f'https://pypi.org/pypi/{name}/{version}/json', headers={'User-Agent': 'NXUnbound/0.6.0'})
+        req = Request(f'https://pypi.org/pypi/{name}/{version}/json', headers={'User-Agent': 'NXUnbound/0.6.1'})
         with urlopen(req, timeout=60) as response:
             release = json.load(response)
         sdist, = [entry for entry in release['urls'] if entry['packagetype'] == 'sdist']
@@ -45,7 +45,7 @@ def fetch(name, url, expected, cache):
     part = path.with_suffix(path.suffix + '.partial')
     checksum = hashlib.sha256()
     try:
-        req = Request(url, headers={'User-Agent': 'NXUnbound/0.6.0'})
+        req = Request(url, headers={'User-Agent': 'NXUnbound/0.6.1'})
         with urlopen(req, timeout=120) as response, part.open('wb') as output:
             while chunk := response.read(1024 * 1024):
                 checksum.update(chunk)

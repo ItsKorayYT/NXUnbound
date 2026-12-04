@@ -16,6 +16,8 @@ datas, binaries = [], []
 for pkg in ('capstone', 'lz4', 'PIL', 'yaml', 'fontTools', 'Crypto') + (('backports.zstd',) if sys.version_info < (3, 14) else ()):
     d, b, h = collect_all(pkg); datas += d; binaries += b; hidden += h
 datas.append((str(ROOT / 'gui/icon.png'), 'gui'))   # the window icon
+if sys.platform == 'win32':
+    datas.append((str(ROOT / 'packaging/nxunbound.ico'), 'gui'))   # multi-size Windows taskbar & titlebar icon
 
 excluded = sorted(NOT_STDLIB - {'test'})
 if sys.platform == 'win32' or sys.platform.startswith('linux'):

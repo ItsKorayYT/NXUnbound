@@ -189,5 +189,16 @@ class PerformancePresets(unittest.TestCase):
         self.assertTrue(tab.adv_box.isHidden())
         self.assertTrue(tab.apply_rec_btn.isHidden())
 
+    def test_app_icon_loader_and_windows_spec_bundle_ico(self):
+        import gui.app as app_mod
+        ico = app_mod._find_app_ico()
+        self.assertIsNotNone(ico)
+        self.assertTrue(ico.is_file())
+        icon, loaded_ico = app_mod._load_app_icon()
+        self.assertFalse(icon.isNull())
+        self.assertEqual(loaded_ico, ico)
+        spec_txt = (Path(__file__).resolve().parents[1] / 'packaging/nx2android.spec').read_text(encoding='utf-8')
+        self.assertIn('packaging/nxunbound.ico', spec_txt)
+
 
 if __name__ == '__main__': unittest.main()

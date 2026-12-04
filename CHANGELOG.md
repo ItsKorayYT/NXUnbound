@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ---
 
+## [0.6.1] — 2026-12-04
+
+### Windows Taskbar Icon Fix
+- **Windows 10/11 taskbar & Alt+Tab icon (`gui/app.py`, `packaging/nx2android.spec`):** Set `SetCurrentProcessExplicitAppUserModelID('org.nxunbound.desktop')` before `QApplication`, bundled multi-resolution `packaging/nxunbound.ico` (`16`–`256 px`) inside the frozen Windows bundle, applied it to both `QApplication` and `Window`, and set native Win32 `WM_SETICON` / `SetClassLongPtrW` (`GCLP_HICON` / `GCLP_HICONSM`) handles so the NXUnbound icon displays crisply in the Windows taskbar and Alt+Tab switcher.
+- **Unchanged Android runtime & ADB-free pipeline:** Zero modifications to the Android native C/Vulkan runtime, Mali optimizations, NXPack format, or game profiles.
+
+---
+
 ## [0.6.0] — 2026-12-03
 
 ### ADB-Free Installation, NXPack Format & NXUnbound Installer for Android

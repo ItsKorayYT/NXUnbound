@@ -52,7 +52,7 @@ def find_javac():
     return c
 
 
-def build_installer(out_apk, key_file=None, version_name='0.6.0', version_code=600):
+def build_installer(out_apk, key_file=None, version_name='0.6.1', version_code=601):
     sdk, platform_jar, bt_dir = find_sdk()
     javac = find_javac()
     aapt2 = bt_dir / ('aapt2.exe' if os.name == 'nt' else 'aapt2')
