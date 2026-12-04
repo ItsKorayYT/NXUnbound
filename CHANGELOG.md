@@ -5,6 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ---
 
+## [Unreleased]
+
+### Kirby Launch Crash Fix
+- **Automatic system font for Kirby's Return to Dream Land Deluxe (`porter/fontcheck.py`, `porter/pipeline.py`, `gui/app.py`, `porter/recommend.py`, `porter/config.py`):** The game looks up the glyph U+25A1 in the standard shared font at start and crashes about two seconds after launch with a font that lacks it, such as Android's Roboto, which is what a package built without `--firmware` or `--shared-font` used. For games whose profile lists the shared fonts as system data, the port now uses the firmware's console fonts, then a `--shared-font` or the saved `shared_font` setting, then a `.ttf` with that glyph found among the PC's own fonts. A font without the glyph is rejected.
+- **Builds without a working font are blocked:** When none is found, the port stops with an explanation instead of producing a package that crashes on launch. The desktop app shows the chosen font on the game card, shows a red "Cannot build" warning, and disables **Build package**. The System font field shows the automatic choice.
+- **Clearer system-data warning:** The Performance preset box no longer asks for firmware or a shared font when the font is already handled; it warns only for other system data (such as Mii models) or when no font works.
+- **Note:** A font picked from the PC is copied into your own data pack. It is not shipped with the tool, and packages built this way should not be redistributed.
+- **Unchanged Android runtime:** No changes to the native C/Vulkan runtime, NXPack format, or game profiles.
+
+---
+
 ## [0.6.2] — 2026-12-04
 
 ### Faster Desktop Startup & Streamlined Release Pipeline
