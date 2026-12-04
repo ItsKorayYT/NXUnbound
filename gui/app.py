@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QProgressBar, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget,
                                QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from porter import __version__, config
+from porter import __version__, config, fontcheck
 from gui.runner import Porter, call_json
 from gui.theme import COLORS, STATUS_COLOUR, apply_theme
 
@@ -487,7 +487,9 @@ class PortTab(QWidget):
         self.driver.editingFinished.connect(lambda: self._on_override_check() if self.driver.isModified() else None)
         self.shared_font = QLineEdit()
         self.shared_font.setPlaceholderText('Device Roboto (optional CJK .ttf)')
-        self.shared_font.setToolTip('Optional TrueType font (.ttf) packed as the system font for games needing CJK glyphs.')
+        self.shared_font.setToolTip('Optional TrueType font (.ttf) packed as the system font for games needing CJK glyphs. Games that crash without a font with the square glyph U+25A1 '
+                                    '(Kirby\'s Return to Dream Land Deluxe) get one picked automatically; set the field to use your own.')
+        self.shared_font.textChanged.connect(lambda _t: self.update_port_button())
         self.no_menu_button = QCheckBox('Hide on-screen menu button')
         self.no_menu_button.setToolTip('Open the pause menu with the Back gesture or controller Home/Menu button.')
         self.debug = QCheckBox('Development build')
@@ -784,6 +786,7 @@ class PortTab(QWidget):
 
     def source_edited(self):
         self.info = None
+        self._card_rows = None
         self.port_btn.setEnabled(False)
         self.card.hide()
         self._refresh_package_format_info()
@@ -823,6 +826,7 @@ class PortTab(QWidget):
     def inspect(self):
         d = self.folder.text().strip()
         self.info = None
+        self._card_rows = None
         self.port_btn.setEnabled(False)
         self._rec = None
         self._recommended_rec = None
@@ -873,6 +877,7 @@ class PortTab(QWidget):
         if info.get('reason'):
             rc = COLORS['warn'] if info['supported'] else COLORS['error']
             rows.append(f'<span style="color:{rc}">{html.escape(info["reason"])}</span>')
+        self._card_rows = rows
         self.card.setText('<br>'.join(rows))
         self.app_name.setPlaceholderText(info.get('name') or 'Automatic (game title)')
         self.package.setPlaceholderText(a.get('package') or 'Profile default')
@@ -880,8 +885,32 @@ class PortTab(QWidget):
         self.update_port_button()
         self.refresh_recommendation()
 
+    def font_state(self):
+        """For a game that crashes on launch without a shared font with U+25A1: what the build would do about it (fontcheck.resolve), else None"""
+        if not (self.info or {}).get('needs_shared_font'):
+            return None
+        explicit = self.shared_font.text().strip() if self._preset == 'custom' else ''
+        cfg = config.load()
+        return fontcheck.resolve(fontcheck.FONT_SYSDATA, cfg.get('firmware'), explicit, cfg.get('shared_font'))
+
+    def font_note_html(self, fs):
+        if not fs:
+            return ''
+        if fs.blocked:
+            return f'<span style="color:{COLORS["error"]}; font-weight:700">Cannot build: </span><span style="color:{COLORS["error"]}">{html.escape(fs.message)}</span>'
+        return f'<span style="color:{COLORS["text_secondary"]}">System font:</span> {html.escape(fs.message)}'
+
     def update_port_button(self):
         i = self.info or {}
+        fs = self.font_state()
+        self.shared_font.setPlaceholderText(f'Automatic: {Path(fs.font).name}' if fs and fs.status in ('auto', 'configured') else
+                                            'Console fonts (firmware)' if fs and fs.status == 'firmware' else 'Device Roboto (optional CJK .ttf)')
+        if fs and fs.blocked:
+            self.step.setText('Cannot build: this game needs a system font. See the warning above.')
+            self.port_btn.setEnabled(False)
+            self._set_font_warning(fs)
+            return
+        self._set_font_warning(fs)
         est = ((i.get('packaging_estimates') or {}).get(self._package_format) or {})
         fmt_ok = est.get('supported', True)
         if i and not self.porter.running():
@@ -920,8 +949,18 @@ class PortTab(QWidget):
         call_json(self, ['devices', '--json'], got)
 
     # ---- port execution ----
+    def _set_font_warning(self, fs):
+        rows = list(getattr(self, '_card_rows', None) or [])
+        if rows and fs:
+            rows.append(self.font_note_html(fs))
+            self.card.setText('<br>'.join(rows))
+
     def start(self):
         cfg = config.load()
+        fs = self.font_state()
+        if fs and fs.blocked:   # the button is off already; a shortcut or a stale click still must not build a package that crashes on launch
+            QMessageBox.warning(self, 'System font required', fs.message)
+            return
         if not cfg.get('keys'):
             QMessageBox.warning(self, 'prod.keys required', 'Set the path to your dumped prod.keys in Setup & Tools first.')
             if self.win:

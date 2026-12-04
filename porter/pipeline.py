@@ -7,7 +7,7 @@ import hashlib, importlib.util, json, os, re, shlex, shutil, sys, time, tracebac
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from porter import android_dex, config, datapack, dumps, fpslocker, install, nxpack, paths, profiles, product_cache, romfs_pack, toolchain
+from porter import android_dex, config, datapack, dumps, fontcheck, fpslocker, install, nxpack, paths, profiles, product_cache, romfs_pack, toolchain
 from porter.adb import NO_ADB, Adb, AdbError
 from porter.paths import DM, NXNATIVE
 from porter.upstream import BuildError, PROG, android_profile, game, nacp, nsp, profile_guess, say, trinity, uepak
@@ -242,6 +242,8 @@ def inspect(folder, keys=None):
         info['reason'] = f'{g.get("name", g.id)} has a game profile (iOS) but is not ported to Android yet (an experimental port tries it with that profile)'
         return info
     info.update(android=profiles.entry(g, ap).as_dict(), supported=True)
+    fr = fontcheck.resolve(ap.sysdata, None, None, config.load().get('shared_font'))   # without --firmware or --shared-font: what the port would do (the GUI asks again with its own)
+    info.update(needs_shared_font=fontcheck.needs_shared_font(ap.sysdata), font=fr.as_dict())
     if ap.status == 'wip': info['reason'] = f'{g.get("name", g.id)} is a work in progress: it plays, but parts of it are missing (its page, nxnative/dm/games/{g.id}/README.md, says which)'
     if pack not in builds:
         info['reason'] = (info['reason'] + '; ' if info['reason'] else '') + f'{pack} is not a version the profile was brought up on ({", ".join(builds)}): it is packed from a derived profile, without that version\'s fixes'
@@ -305,6 +307,7 @@ class Port:
 
         try:
             self.inputs()
+            self.choose_shared_font()
             extra_stages = 1 if o.package_format == 'nxpack' else 0
             PROG.plan(1 + len(self.versions) + bool(self.fam['dlc']) + bool(o.firmware and self.ap.sysdata) + bool(o.fps60) + 6 + extra_stages + bool(o.install))
             self.extract()
@@ -341,6 +344,15 @@ class Port:
                              + (f'; {self.derived_mem}' if self.derived_mem else ''))
         for x in self.lost: say(f'[RED] {x}')
         return self.result
+
+    def choose_shared_font(self):
+        """A game that crashes without a shared font with U+25A1 (fontcheck.py): the console's fonts from --firmware, else a .ttf that has the glyph (--shared-font, the saved
+        setting, or one found among the PC's fonts). With none, the port stops here: that package would crash on launch"""
+        o = self.o
+        r = fontcheck.resolve(self.ap.sysdata, o.firmware, o.shared_font, self.cfg.get('shared_font'))
+        if r.blocked: raise BuildError(r.message)
+        if r.status in ('configured', 'auto'): o.shared_font = Path(r.font)
+        if r.status != 'none': say(f'system font: {r.message}')
 
     # ---- inputs: the folder's games and versions, the profile, the version to pack ----
     def inputs(self):

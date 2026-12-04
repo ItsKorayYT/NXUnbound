@@ -2,7 +2,7 @@
 """Resolve desktop presets against Android capabilities and the game's existing profile."""
 import re
 
-from porter import __version__, compat, config, profiles
+from porter import __version__, compat, config, fontcheck, profiles
 from porter.hardware import DeviceCapabilities
 from porter.upstream import settings_registry
 
@@ -77,8 +77,13 @@ def recommend(device: DeviceCapabilities, title_id='', preset='recommended', cur
             explain('Render settings', 'Game profile', 'Use the game’s defaults while NXUnbound checks the device at launch.')
 
     if profile:
-        if profile.sysdata and not config.load().get('firmware'):
-            warnings.append('This game uses console system data. Configure firmware in Setup & Tools or set a compatible shared font if the title supports it.')
+        cfg = config.load()
+        if profile.sysdata and not cfg.get('firmware'):
+            if any(t not in fontcheck.FONT_SYSDATA for t in profile.sysdata):   # system data other than the shared fonts (Mii models, the CJK fonts): only firmware has it
+                warnings.append('This game uses console system data. Configure firmware in Setup & Tools to give it the real data; without it the app uses stand-ins.')
+            font = fontcheck.resolve(profile.sysdata, None, None, cfg.get('shared_font'))
+            if font.blocked:
+                warnings.append(font.message)
         if 'bcn' in profile.requires and device.bc_native is False:
             warnings.append('The upstream profile requires native BC texture support. Check the title’s NXUnbound results for this GPU.')
         if vendor == 'mali' and 'DM_VK_MT_REPLAY=1' in profile.env and preset != 'custom':

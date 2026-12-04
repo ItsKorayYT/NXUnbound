@@ -7,6 +7,7 @@ from porter.paths import user_dir
 KEYS = {
     'keys': 'path of prod.keys',
     'firmware': "folder of the console's system content files (.nca; a firmware dump's NAND SYSTEM Contents/registered), for games that read system data",
+    'shared_font': "a .ttf with the glyph U+25A1, the system font for games that crash without one (empty = one found among this PC's fonts)",
     'ndk': 'Android NDK folder (r27c)',
     'dotnet': 'dotnet executable (.NET SDK 10)',
     'adb': 'adb executable (platform-tools)',
