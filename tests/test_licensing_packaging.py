@@ -92,6 +92,11 @@ class LicensingAndPackaging(unittest.TestCase):
         self.assertIn('UPSTREAM_MIT_LICENSE', notice)
         self.assertIn('LGPL-3.0-only', notice)
         self.assertIn('nxunbound-v0.5.0-rc1-source.tar.gz', notice)
+        self.assertIn(m.THIRD_PARTY_SOURCE_TAG, notice)
+        self.assertIn(m.THIRD_PARTY_SOURCE_ARCHIVES['windows-x64'][1], notice)
+        self.assertIn(m.THIRD_PARTY_SOURCE_ARCHIVES['linux-x64'][1], notice)
+        self_notice = m.corresponding_source_text('v0.6.2', 'deadbeef', 'nxunbound-v0.6.2-source.tar.gz', third_party_tag='self')
+        self.assertIn('nxunbound-v0.6.2-windows-x64-third-party-source.zip', self_notice)
         deps = m.python_deps_manifest()
         self.assertTrue(re.search(r'^[\w.-]+==\S+$', deps, re.M), 'expected package==version lines')
         dep_lines = [ln for ln in deps.splitlines() if ln.strip()]

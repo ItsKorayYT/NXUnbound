@@ -52,7 +52,19 @@ def find_javac():
     return c
 
 
-def build_installer(out_apk, key_file=None, version_name='0.6.1', version_code=601):
+def _default_version():
+    sys.path.insert(0, str(REPO))
+    from porter import __version__
+    parts = [int(x) for x in re.findall(r'\d+', __version__)[:3]]
+    while len(parts) < 3:
+        parts.append(0)
+    return __version__, parts[0] * 10000 + parts[1] * 100 + parts[2]
+
+
+def build_installer(out_apk, key_file=None, version_name=None, version_code=None):
+    def_name, def_code = _default_version()
+    version_name = version_name or def_name
+    version_code = version_code if version_code is not None else def_code
     sdk, platform_jar, bt_dir = find_sdk()
     javac = find_javac()
     aapt2 = bt_dir / ('aapt2.exe' if os.name == 'nt' else 'aapt2')
@@ -152,11 +164,12 @@ def build_installer(out_apk, key_file=None, version_name='0.6.1', version_code=6
 
 
 def main():
+    def_name, def_code = _default_version()
     ap = argparse.ArgumentParser(description='Build NXUnbound Installer standalone Android APK.')
-    ap.add_argument('-o', '--out', default=str(REPO / 'dist/NXUnboundInstaller-v0.6.0.apk'))
+    ap.add_argument('-o', '--out', default=str(REPO / f'dist/NXUnboundInstaller-v{def_name}.apk'))
     ap.add_argument('--key', default='', help='signing key JSON path')
-    ap.add_argument('--version-name', default='0.6.0')
-    ap.add_argument('--version-code', type=int, default=600)
+    ap.add_argument('--version-name', default=def_name)
+    ap.add_argument('--version-code', type=int, default=def_code)
     args = ap.parse_args()
     build_installer(args.out, args.key or None, args.version_name, args.version_code)
 

@@ -5,6 +5,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ---
 
+## [0.6.2] — 2026-12-04
+
+### Faster Desktop Startup & Streamlined Release Pipeline
+- **3.5× faster desktop app startup (`gui/app.py`, `packaging/nx2android.py`):**
+  - Lazily constructs non-active sidebar tabs (`Setup and tools`, `Game library`, `Save manager`, `Diagnostics`) on first visit instead of building all 5 tabs eagerly at boot.
+  - Eliminated all 5 synchronous subprocess spawns during `Window.__init__`: runs toolchain checks off the UI thread in-process (`_DoctorCheckThread`) and defers ADB device discovery until after the window's first paint.
+  - Lazily imports modal dialogs (`gui.dialogs`) on demand and skips `multiprocessing`/`runpy` imports on normal GUI launches in the frozen launcher.
+- **Faster release builds & compliance hosting (`packaging/build_bundle.py`, `packaging/publish_release.py`, `.github/workflows/release*.yml`):**
+  - Pinned the immutable CPython 3.12.14 / Qt 6.12.0 third-party corresponding source archives to a permanent compliance release (`third-party-sources-20260825`) referenced by `CORRESPONDING_SOURCE.txt`, shrinking normal release uploads by ~6× (~1.63 GB → ~260 MB) with full GPLv3/LGPLv3 compliance.
+  - Added cached GitHub Actions release workflows (including a unified `.github/workflows/release.yml`), `--no-clean` local fast-iteration flag, and a resumable per-file release uploader (`packaging/publish_release.py`).
+- **Unchanged Android runtime & ADB-free pipeline:** Zero modifications to the Android native C/Vulkan runtime, Mali optimizations, NXPack format, or game profiles.
+
+---
+
 ## [0.6.1] — 2026-12-04
 
 ### Windows Taskbar Icon Fix

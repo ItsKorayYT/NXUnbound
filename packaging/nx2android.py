@@ -2,7 +2,7 @@
 # since a bundle has no python.exe:
 #   nxunbound -m porter …        the port process the GUI starts (gui/runner.py)
 #   nxunbound <script.py> …      the engine's tools the pipeline runs (patch_nso.py, shader_split.py, dm/android/build.py …), as `python <script.py>`
-import multiprocessing, multiprocessing.spawn, os, runpy, sys
+import os, sys
 
 
 def _attach_parent_console():
@@ -18,11 +18,16 @@ def _attach_parent_console():
 
 
 def main():
+    a = sys.argv[1:]
+    if not a:
+        # Fast path for normal desktop launches: skip multiprocessing/runpy imports.
+        from gui.app import main as gui
+        sys.exit(gui(sys.argv))
+    import multiprocessing, multiprocessing.spawn, runpy
     multiprocessing.freeze_support()   # a tool's pool worker (shader_split.py) starts here and runs its work in there
     # A frozen Windows program does not send pool workers the main script's path (multiprocessing.spawn WINEXE), so a worker could not find the tool's
     # functions; with it, the worker loads the tool as __mp_main__ as an ordinary Python does
     multiprocessing.spawn.WINEXE = False
-    a = sys.argv[1:]
     if a[:1] == ['-m'] and len(a) > 1:
         _attach_parent_console()
         sys.argv = [a[1]] + a[2:]

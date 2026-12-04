@@ -7,7 +7,7 @@
 import html, os, sys, time
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit,
@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, 
                                QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from porter import __version__, config
-from gui.dialogs import GameDetailDialog, InstallerDialog, UpdateDialog
 from gui.runner import Porter, call_json
 from gui.theme import COLORS, STATUS_COLOUR, apply_theme
 
@@ -203,7 +202,7 @@ def sd_warning():
 
 # ---------------- Port Game ----------------
 class PortTab(QWidget):
-    def __init__(self, win):
+    def __init__(self, win, *, defer_startup=False):
         super().__init__()
         self.win, self.info, self.result, self.items, self.t0 = win, None, None, {}, 0
         self.cancelled = False
@@ -600,7 +599,8 @@ class PortTab(QWidget):
         self.tick.timeout.connect(self.on_tick)
         self.tick.start(1000)
         self.device.currentIndexChanged.connect(lambda _: self.detect_device())
-        self.refresh_devices()
+        if not defer_startup:
+            self.refresh_devices()
 
     def select_package_format(self, fmt):
         self._package_format = fmt
@@ -616,6 +616,7 @@ class PortTab(QWidget):
         self.update_port_button()
 
     def open_installer_dialog(self):
+        from gui.dialogs import InstallerDialog
         dialog = InstallerDialog(self, device=self.device.currentData() or '')
         dialog.exec()
         dialog.deleteLater()
@@ -1119,7 +1120,7 @@ class SetupTab(QWidget):
         ('update_channel', 'Update channel', 'text'),
     ]
 
-    def __init__(self, win):
+    def __init__(self, win, *, initial_rows=None):
         super().__init__()
         self.win = win
 
@@ -1222,7 +1223,9 @@ class SetupTab(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.addWidget(scroll)
-        self.load()
+        self.load(check_now=initial_rows is None)
+        if initial_rows is not None:
+            self._render_rows(initial_rows)
 
     def download(self):
         self.dl_btn.setEnabled(False)
@@ -1289,11 +1292,12 @@ class SetupTab(QWidget):
         if p:
             e.setText(p)
 
-    def load(self):
+    def load(self, *, check_now=True):
         for k, v in config.load().items():
             if k in self.edits:
                 self.edits[k].setText(v)
-        self.check()
+        if check_now:
+            self.check()
 
     def save(self):
         c = config.load()
@@ -1302,24 +1306,26 @@ class SetupTab(QWidget):
         config.save(c)
         self.check()
 
+    def _render_rows(self, rows):
+        self.table.setRowCount(0)
+        for r in sorted(rows or [], key=lambda row: row['ok'] or not row['required']):
+            i = self.table.rowCount()
+            self.table.insertRow(i)
+            label = 'Ready' if r['ok'] else ('Missing' if r['required'] else 'Optional')
+            mark = QTableWidgetItem(label)
+            mark.setForeground(QColor(COLORS['ok'] if r['ok'] else COLORS['error'] if r['required'] else COLORS['warn']))
+            self.table.setItem(i, 0, mark)
+            self.table.setItem(i, 1, QTableWidgetItem(r['name']))
+            detail = r['detail'] + (f'  →  {r["fix"]}' if r['fix'] and not r['ok'] else '')
+            self.table.setItem(i, 2, QTableWidgetItem(detail))
+        self.table.resizeRowsToContents()
+        ready = bool(rows) and all(r['ok'] or not r['required'] for r in rows)
+        if self.win:
+            self.win._doctor_rows = list(rows or [])
+            self.win.set_ready(ready)
+
     def check(self):
-        def got(rows, code):
-            self.table.setRowCount(0)
-            for r in sorted(rows or [], key=lambda row: row['ok'] or not row['required']):
-                i = self.table.rowCount()
-                self.table.insertRow(i)
-                label = 'Ready' if r['ok'] else ('Missing' if r['required'] else 'Optional')
-                mark = QTableWidgetItem(label)
-                mark.setForeground(QColor(COLORS['ok'] if r['ok'] else COLORS['error'] if r['required'] else COLORS['warn']))
-                self.table.setItem(i, 0, mark)
-                self.table.setItem(i, 1, QTableWidgetItem(r['name']))
-                detail = r['detail'] + (f'  →  {r["fix"]}' if r['fix'] and not r['ok'] else '')
-                self.table.setItem(i, 2, QTableWidgetItem(detail))
-            self.table.resizeRowsToContents()
-            ready = bool(rows) and all(r['ok'] or not r['required'] for r in rows)
-            if self.win:
-                self.win.set_ready(ready)
-        call_json(self, ['doctor', '--json'], got)
+        call_json(self, ['doctor', '--json'], lambda rows, _code: self._render_rows(rows))
 
 
 # ---------------- Game Library ----------------
@@ -1477,6 +1483,7 @@ class GamesTab(QWidget):
         tid = it.data(Qt.UserRole)
         initial = next((r for r in self._all_rows if r.get('id') == tid), None)
         if tid:
+            from gui.dialogs import GameDetailDialog
             GameDetailDialog(tid, self, initial_data=initial).exec()
 
 
@@ -1846,13 +1853,29 @@ class DiagnosticsTab(QWidget):
 
 
 # ---------------- Main Window & Sidebar Shell ----------------
+class _DoctorCheckThread(QThread):
+    """Run toolchain checks in-process off the UI thread so startup avoids spawning an extra frozen process."""
+    done = Signal(list)
+
+    def run(self):
+        try:
+            from porter import toolchain
+            rows = [r.as_dict() for r in toolchain.checks()]
+        except Exception:
+            rows = []
+        self.done.emit(rows)
+
+
 class _NavTabsProxy:
     """Thin tab-like navigation handle so callers can switch pages by index or widget."""
-    def __init__(self, stack, buttons):
+    def __init__(self, stack, buttons, ensure_page=None):
         self._stack = stack
         self._buttons = buttons
+        self._ensure_page = ensure_page
 
     def setCurrentIndex(self, idx):
+        if self._ensure_page is not None:
+            self._ensure_page(idx)
         self._stack.setCurrentIndex(idx)
         for i, b in enumerate(self._buttons):
             b.setChecked(i == idx)
@@ -1867,11 +1890,15 @@ class _NavTabsProxy:
 
 
 class Window(QMainWindow):
-    def __init__(self):
+    def __init__(self, *, defer_startup=True):
         super().__init__()
         self.setWindowTitle(f'NXUnbound  ·  v{__version__}')
         self.resize(1140, 820)
         self.setMinimumSize(940, 680)
+        self._doctor_rows = None
+        self._doctor_thread = None
+        self._startup_timer = None
+        self._devices_timer = None
 
         root = QWidget()
         root.setObjectName('RootCanvas')
@@ -1909,27 +1936,30 @@ class Window(QMainWindow):
         sl.addSpacing(30)
 
         self.stack = QStackedWidget()
-        self.port = PortTab(self)
-        self.setup = SetupTab(self)
-        self.games = GamesTab()
-        self.saves = SavesTab()
-        self.diagnostics = DiagnosticsTab()
-        pages = [
-            ('Build a game', self.port),
-            ('Setup and tools', self.setup),
-            ('Game library', self.games),
-            ('Save manager', self.saves),
-            ('Diagnostics', self.diagnostics),
+        self.port = PortTab(self, defer_startup=defer_startup)
+        self._pages = [self.port, None, None, None, None]
+        self._page_factories = {
+            1: lambda: SetupTab(self, initial_rows=self._doctor_rows),
+            2: GamesTab,
+            3: SavesTab,
+            4: DiagnosticsTab,
+        }
+        nav_labels = [
+            'Build a game',
+            'Setup and tools',
+            'Game library',
+            'Save manager',
+            'Diagnostics',
         ]
         self._nav_buttons = []
-        for idx, (label, widget) in enumerate(pages):
+        for idx, label in enumerate(nav_labels):
             if idx in (0, 3):
                 if idx:
                     sl.addSpacing(16)
                 group = QLabel('Workspace' if idx == 0 else 'Device')
                 group.setObjectName('NavGroup')
                 sl.addWidget(group)
-            self.stack.addWidget(widget)
+            self.stack.addWidget(self.port if idx == 0 else QWidget())
             btn = QPushButton(label)
             icon_name = ('port', 'setup', 'library', 'saves', 'diagnostics')[idx]
             btn.setIcon(QIcon(line_icon(icon_name, '#E0E7E7')))
@@ -1941,12 +1971,12 @@ class Window(QMainWindow):
             self._nav_buttons.append(btn)
             sl.addWidget(btn)
 
-        self.tabs = _NavTabsProxy(self.stack, self._nav_buttons)
+        self.tabs = _NavTabsProxy(self.stack, self._nav_buttons, ensure_page=self._ensure_page)
         sl.addStretch(1)
 
         self.ready_pill = QPushButton('Checking setup…')
         self.ready_pill.setObjectName('ReadyPill')
-        self.ready_pill.clicked.connect(lambda: self.tabs.setCurrentWidget(self.setup))
+        self.ready_pill.clicked.connect(lambda: self.tabs.setCurrentIndex(1))
         sl.addWidget(self.ready_pill)
 
         get_inst = QPushButton('Get phone installer…')
@@ -1971,12 +2001,80 @@ class Window(QMainWindow):
         hl.addWidget(self.stack, 1)
         self.setCentralWidget(root)
 
+        if defer_startup:
+            self._startup_timer = QTimer(self)
+            self._startup_timer.setSingleShot(True)
+            self._startup_timer.timeout.connect(self._start_deferred_probes)
+            self._startup_timer.start(0)
+
+    def _ensure_page(self, idx):
+        if idx < 0 or idx >= len(self._pages):
+            return None
+        page = self._pages[idx]
+        if page is None:
+            factory = self._page_factories[idx]
+            page = factory()
+            self._pages[idx] = page
+            placeholder = self.stack.widget(idx)
+            self.stack.insertWidget(idx, page)
+            if placeholder is not None:
+                self.stack.removeWidget(placeholder)
+                placeholder.deleteLater()
+        return page
+
+    @property
+    def setup(self):
+        return self._ensure_page(1)
+
+    @property
+    def games(self):
+        return self._ensure_page(2)
+
+    @property
+    def saves(self):
+        return self._ensure_page(3)
+
+    @property
+    def diagnostics(self):
+        return self._ensure_page(4)
+
+    def _start_deferred_probes(self):
+        # Run toolchain check in-process off the UI thread so the sidebar badge updates
+        # quickly without spawning an extra frozen nxunbound.exe subprocess.
+        if self._doctor_thread is None:
+            th = _DoctorCheckThread(self)
+            th.done.connect(self._on_doctor_checked)
+            self._doctor_thread = th
+            th.start()
+        # Start ADB device discovery shortly after the first frame is painted.
+        self._devices_timer = QTimer(self)
+        self._devices_timer.setSingleShot(True)
+        self._devices_timer.timeout.connect(self.port.refresh_devices)
+        self._devices_timer.start(40)
+
+    def _on_doctor_checked(self, rows):
+        self._doctor_rows = list(rows or [])
+        ready = bool(rows) and all(r['ok'] or not r['required'] for r in rows)
+        self.set_ready(ready)
+        if self._pages[1] is not None:
+            self._pages[1]._render_rows(rows)
+
+    def closeEvent(self, event):
+        for timer in (self._startup_timer, self._devices_timer):
+            if timer is not None and timer.isActive():
+                timer.stop()
+        th = self._doctor_thread
+        if th is not None and th.isRunning():
+            th.wait(2000)
+        super().closeEvent(event)
+
     def show_installer(self):
         self.port.open_installer_dialog()
 
     def show_updates(self):
+        from gui.dialogs import UpdateDialog
         dialog = UpdateDialog(self)
-        dialog.metadata_updated.connect(self.games.reload)
+        dialog.metadata_updated.connect(lambda: self._pages[2].reload() if self._pages[2] is not None else None)
         dialog.metadata_updated.connect(self.port.refresh_recommendation)
         dialog.exec()
         dialog.deleteLater()

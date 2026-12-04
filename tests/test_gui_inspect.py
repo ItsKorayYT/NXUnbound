@@ -200,5 +200,31 @@ class PerformancePresets(unittest.TestCase):
         spec_txt = (Path(__file__).resolve().parents[1] / 'packaging/nx2android.spec').read_text(encoding='utf-8')
         self.assertIn('packaging/nxunbound.ico', spec_txt)
 
+    def test_window_lazy_loads_non_active_tabs_and_defers_startup_probes(self):
+        import gui.app as app_mod
+        spawned = []
+        with patch.object(app_mod, 'call_json', side_effect=lambda *a, **kw: spawned.append(a[1])):
+            win = app_mod.Window(defer_startup=True)
+            self.addCleanup(win.deleteLater)
+            # Only PortTab is built eagerly; zero subprocesses spawn during Window.__init__.
+            self.assertEqual([p is not None for p in win._pages], [True, False, False, False, False])
+            self.assertEqual(spawned, [])
+
+            # Cached background doctor rows populate SetupTab immediately with no extra doctor spawn.
+            sample_rows = [{'name': 'prod.keys', 'ok': True, 'required': True, 'detail': 'ok', 'fix': ''}]
+            win._on_doctor_checked(sample_rows)
+            self.assertEqual(win.ready_pill.text(), 'Tools ready')
+            win.tabs.setCurrentIndex(1)
+            self.assertIsNotNone(win._pages[1])
+            self.assertIs(win.stack.currentWidget(), win.setup)
+            self.assertEqual(win.setup.table.rowCount(), 1)
+            self.assertEqual(spawned, [])
+
+            # Visiting Game library lazily builds GamesTab and triggers its load.
+            win.tabs.setCurrentIndex(2)
+            self.assertIsNotNone(win._pages[2])
+            self.assertIs(win.stack.currentWidget(), win.games)
+            self.assertEqual(spawned, [['compat', 'list', '--json']])
+
 
 if __name__ == '__main__': unittest.main()

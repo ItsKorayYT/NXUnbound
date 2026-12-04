@@ -13,6 +13,18 @@ DIST, WORK = ROOT / 'dist', ROOT / 'build/pyinstaller'
 APP = DIST / 'nxunbound'
 APPLE_TRANSLATOR = 'nxnative/dm/gfx/tools/dmsh_xlate_bin/'
 PLATFORM = {'win32': 'windows', 'darwin': 'macos'}.get(sys.platform, 'linux') + '-' + ('arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64')
+THIRD_PARTY_SOURCE_TAG = 'third-party-sources-20260825'
+THIRD_PARTY_SOURCE_RELEASE_URL = f'https://github.com/ItsKorayYT/NXUnbound/releases/tag/{THIRD_PARTY_SOURCE_TAG}'
+THIRD_PARTY_SOURCE_ARCHIVES = {
+    'windows-x64': (
+        f'nxunbound-{THIRD_PARTY_SOURCE_TAG}-windows-x64.zip',
+        '210b43bde9a66b5bc93925cd9ba8319686f36b26ab4570a4e765475866057c11',
+    ),
+    'linux-x64': (
+        f'nxunbound-{THIRD_PARTY_SOURCE_TAG}-linux-x64.zip',
+        '9636bf4d73a7d771324d74254a5314e2c8ddbcfe51be90c3e2951f2ae3006d7b',
+    ),
+}
 FORBIDDEN_RUNTIME_MARKERS = ('codex-runtimes', 'codex-primary-runtime', 'codex-rejected-cas')
 REQUIRED_LICENSE_FILES = (
     'LICENSE',
@@ -105,9 +117,37 @@ def python_deps_manifest():
     return '\n'.join(rows) + '\n'
 
 
-def corresponding_source_text(ver, commit, source_name, tree=None):
+def corresponding_source_text(ver, commit, source_name, tree=None, *, third_party_tag=THIRD_PARTY_SOURCE_TAG):
     tree_line = f'Source tree:     {tree}\n' if tree else ''
     commit_label = 'Base Git commit' if tree else 'Git commit'
+    if third_party_tag and third_party_tag != 'self':
+        win_name, win_sha = THIRD_PARTY_SOURCE_ARCHIVES['windows-x64']
+        lin_name, lin_sha = THIRD_PARTY_SOURCE_ARCHIVES['linux-x64']
+        if third_party_tag != THIRD_PARTY_SOURCE_TAG:
+            win_name = f'nxunbound-{third_party_tag}-windows-x64.zip'
+            lin_name = f'nxunbound-{third_party_tag}-linux-x64.zip'
+            win_sha = lin_sha = ''
+        tp_url = f'https://github.com/ItsKorayYT/NXUnbound/releases/tag/{third_party_tag}'
+        win_line = f'    - {win_name}' + (f' (SHA-256: {win_sha})' if win_sha else '')
+        lin_line = f'    - {lin_name}' + (f' (SHA-256: {lin_sha})' if lin_sha else '')
+        third_party_block = (
+            f'  The NXUnbound source snapshot is {source_name} (attached to this release).\n'
+            '  The pinned platform third-party corresponding source archives (CPython 3.12.14,\n'
+            '  Qt 6.12.0 / PySide6 6.12.0, PyInstaller, Python packages, and native libraries)\n'
+            f'  are permanently hosted at:\n'
+            f'    {tp_url}\n'
+            f'{win_line}\n'
+            f'{lin_line}\n'
+            '  Offer the release source archive and the matching platform third-party archive\n'
+            '  alongside any binary redistribution.\n'
+        )
+    else:
+        third_party_block = (
+            f'  The NXUnbound source snapshot is {source_name}.\n'
+            '  Offer this archive and the accompanying platform third-party source archive\n'
+            f'  (nxunbound-{ver}-windows-x64-third-party-source.zip or\n'
+            f'  nxunbound-{ver}-linux-x64-third-party-source.zip) alongside the binary.\n'
+        )
     return (
         'NXUnbound — License and Corresponding Source Notice\n'
         '===================================================\n\n'
@@ -124,10 +164,7 @@ def corresponding_source_text(ver, commit, source_name, tree=None):
         '  All third-party components retain their original licenses as documented\n'
         '  in THIRD_PARTY_NOTICES.md.\n\n'
         'Corresponding Source (GPLv3 Section 6):\n'
-        f'  The NXUnbound source snapshot is {source_name}.\n'
-        '  Offer this archive and the accompanying platform third-party source archive\n'
-        f'  (nxunbound-{ver}-windows-x64-third-party-source.zip or\n'
-        f'  nxunbound-{ver}-linux-x64-third-party-source.zip) alongside the binary.\n'
+        f'{third_party_block}'
         '  You can also rebuild this exact bundle from a clean source checkout:\n'
         '    1. See the build instructions in the Corresponding Source for the pinned Python\n'
         '       runtime. Install the Python packages from BUILD_PYTHON_DEPS.txt.\n'
@@ -230,6 +267,8 @@ def main(argv=None):
     ap.add_argument('--source-only', action='store_true', help='Only generate the git-archive Corresponding Source tarball and verify root license files.')
     ap.add_argument('--from-worktree', action='store_true', help='Snapshot changes to tracked files for a local candidate without editing the Git index.')
     ap.add_argument('--check-live-https', action='store_true', help='Also verify live HTTPS certificate validation and the update checker in the built executable.')
+    ap.add_argument('--no-clean', action='store_true', help='Reuse PyInstaller build cache for faster local iterative rebuilds (release builds should stay clean).')
+    ap.add_argument('--third-party-source-tag', default=THIRD_PARTY_SOURCE_TAG, help='Shared compliance release tag hosting the pinned third-party source ZIPs (use "self" if attached to this release).')
     args = ap.parse_args(argv)
 
     for rel in ('LICENSE', 'nxnative/LICENSE', 'THIRD_PARTY_NOTICES.md'):
@@ -253,12 +292,16 @@ def main(argv=None):
         import build_bootloader
         if not build_bootloader.is_local():
             sys.exit('PyInstaller has its prebuilt bootloader, which antivirus engines flag: run python packaging/build_bootloader.py first')
-    subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--distpath', str(DIST), '--workpath', str(WORK), str(ROOT / 'packaging/nx2android.spec')], cwd=ROOT, check=True)
+    pyi_cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm']
+    if not args.no_clean:
+        pyi_cmd.append('--clean')
+    pyi_cmd += ['--distpath', str(DIST), '--workpath', str(WORK), str(ROOT / 'packaging/nx2android.spec')]
+    subprocess.run(pyi_cmd, cwd=ROOT, check=True)
     live_https = args.check_live_https or os.environ.get('NXUNBOUND_CHECK_LIVE_HTTPS') == '1'
-    package_frozen(ver, commit, tree, src_archive, args.from_worktree, live_https=live_https)
+    package_frozen(ver, commit, tree, src_archive, args.from_worktree, live_https=live_https, third_party_tag=args.third_party_source_tag)
 
 
-def package_frozen(ver, commit, tree, src_archive, from_worktree, live_https=False):
+def package_frozen(ver, commit, tree, src_archive, from_worktree, live_https=False, *, third_party_tag=THIRD_PARTY_SOURCE_TAG):
     short_sha = commit[:8]
     files = [path for path in tracked(tree, 'nxnative') if not path.startswith(APPLE_TRANSLATOR)]
     for f in files:
@@ -302,7 +345,10 @@ def package_frozen(ver, commit, tree, src_archive, from_worktree, live_https=Fal
     deps_out = DIST / f'nxunbound-{ver}-{PLATFORM}-deps.txt'
     deps_out.write_text(deps_txt, encoding='utf-8')
     copy_dependency_licenses(APP)
-    (APP / 'CORRESPONDING_SOURCE.txt').write_text(corresponding_source_text(ver, commit, src_archive.name, tree if from_worktree else None), encoding='utf-8')
+    (APP / 'CORRESPONDING_SOURCE.txt').write_text(
+        corresponding_source_text(ver, commit, src_archive.name, tree if from_worktree else None, third_party_tag=third_party_tag),
+        encoding='utf-8',
+    )
     verify_license_files(APP)
     if not (APP / 'nxnative/dm/android/apk/bootstrap.dex').is_file():
         sys.exit('Missing nxnative/dm/android/apk/bootstrap.dex in staged bundle')
