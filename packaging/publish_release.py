@@ -33,11 +33,15 @@ def compute_sha256sums(stage_dir: Path):
     return lines
 
 
-def find_release(repo: str, tag: str):
+def find_release(repo: str, tag: str, title: str = ''):
     rels = gh_json(f'repos/{repo}/releases?per_page=30')
     for r in rels:
         if r.get('tag_name') == tag:
             return r
+    if title:
+        for r in rels:
+            if r.get('draft') and r.get('name') == title:
+                return r
     return None
 
 
@@ -63,16 +67,17 @@ def main(argv=None):
     files = sorted(p for p in stage.iterdir() if p.is_file())
     title = args.title or f'NXUnbound {args.tag}'
 
-    rel = find_release(args.repo, args.tag)
+    rel = find_release(args.repo, args.tag, title)
     if rel is None:
         subprocess.run([
             'gh', 'release', 'create', args.tag, '-R', args.repo,
             '--draft', '--title', title, '--notes-file', str(args.notes_file),
         ], check=True)
-        rel = find_release(args.repo, args.tag)
+        rel = find_release(args.repo, args.tag, title)
         if rel is None:
             sys.exit(f'Could not locate newly created draft release for {args.tag}')
     rel_id = rel['id']
+    upload_ref = rel.get('tag_name') or args.tag
 
     def get_uploaded():
         data = gh_json(f'repos/{args.repo}/releases/{rel_id}')
@@ -87,7 +92,7 @@ def main(argv=None):
         for attempt in range(1, args.retries + 1):
             print(f'UPLOADING [{attempt}/{args.retries}]: {p.name} ({sz / (1024 * 1024):.1f} MiB)...', flush=True)
             r = subprocess.run(
-                ['gh', 'release', 'upload', args.tag, str(p), '-R', args.repo, '--clobber'],
+                ['gh', 'release', 'upload', upload_ref, str(p), '-R', args.repo, '--clobber'],
                 capture_output=True, text=True,
             )
             if r.returncode == 0:
@@ -109,7 +114,7 @@ def main(argv=None):
     if not args.draft:
         latest_flag = '--latest' if args.latest else '--latest=false'
         subprocess.run(
-            ['gh', 'release', 'edit', args.tag, '-R', args.repo, '--draft=false', latest_flag],
+            ['gh', 'release', 'edit', upload_ref, '-R', args.repo, '--tag', args.tag, '--draft=false', latest_flag],
             check=True,
         )
         print(f'PUBLISHED: https://github.com/{args.repo}/releases/tag/{args.tag}', flush=True)
