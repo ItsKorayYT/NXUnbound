@@ -1,0 +1,12 @@
+# Yoshi's Crafted World on Android (Unreal Engine 4.18, NVN, SDK 4.4.1; update 1.0.1 = v65536; 23,557 shaders, all translated).
+# Needs tex_flush_upload + tex_dirty_upload for UE4 CPU_UNCACHED streamed textures and android_fetch1d buffer for UE4 Buffer<float4> 1D texel-buffer fetches.
+# Tested 2026-12-10 on Xiaomi 2602EPTC0G (MediaTek Dimensity 9500, ARM Mali-G1-Ultra MC12, Vulkan 1.3.305, driver 54.1.0, Android 16):
+# boot, title/home screen, world map, multiple stages, saving, audio (0 underruns in play after hle_audio multi-release fix),
+# Bokeh DOF sky/clouds and character rendering (Ryujinx BranchElimination SSA fix + FP16 render-target clamp), steady 60 fps
+# (p50/p99 16.64 ms, 0 dropped frames, 0 [RED] lines), ~3.84 GB steady-state PSS with GPU BC decode in copy_b2t and lazy non-buffer pools.
+status	playable
+tested	v65536 Xiaomi 2602EPTC0G (MediaTek Dimensity 9500, ARM Mali-G1-Ultra MC12, Android 16)
+package	org.nx2a.t01006000040c2000
+orientation	landscape
+# Boot loading hitches can step the adaptive frame-rate governor down to 30/40 fps before gameplay settles; disabling it keeps steady 60 fps.
+env	DM_ADAPTIVE_FPS=0
