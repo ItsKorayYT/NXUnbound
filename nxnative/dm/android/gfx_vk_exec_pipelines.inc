@@ -342,10 +342,30 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
             clip_remap = 0;
         }
     }
+    uint32_t fp16_mask = 0;
+    if (fs && !k->alt) {
+        static _Atomic int fp16_on = -1;
+        int on = atomic_load_explicit(&fp16_on, memory_order_relaxed);
+        if (on < 0) {
+            const char *e = getenv("DM_VK_FP16_CLAMP");
+            on = !(e && !strcmp(e, "0"));
+            atomic_store_explicit(&fp16_on, on, memory_order_relaxed);
+        }
+        if (on) {
+            for (uint32_t c = 0; c < k->ncol && c < 8; c++) {
+                VkFormat cf_i = (VkFormat)k->cfmt[c];
+                if (cf_i == VK_FORMAT_R16_SFLOAT || cf_i == VK_FORMAT_R16G16_SFLOAT ||
+                    cf_i == VK_FORMAT_R16G16B16_SFLOAT || cf_i == VK_FORMAT_R16G16B16A16_SFLOAT)
+                    fp16_mask |= 1u << c;
+            }
+            uint32_t fs_outs = fs->out_locs | (k->dual && (fs->out_locs & 2u) ? 1u : 0u);
+            fp16_mask &= fs_outs;
+        }
+    }
     for (int i = 0; i < 3; i++) if (stg[i] && !(i == 1 && k->raster_discard)) {
         VkShaderModule mod = i == 2 && k->gs_split ? stg[i]->gs_mod[k->gs_split - 1] :
             vk_shader_module(stg[i], k->um[i], k->im[i], k->alt && !k->um[i] && !k->im[i] && !xo[i] ? 1u << 31 : xo[i],
-                             i == 1 ? (k->fdz ? 1 : 0) | (k->dual ? 2 : 0) : 0, i == 0 ? vi_flip : 0,
+                             i == 1 ? (k->fdz ? 1 : 0) | (k->dual ? 2 : 0) | (int)(fp16_mask << 8) : 0, i == 0 ? vi_flip : 0,
                              clip_remap && i == clip_stage);
         if (i == 0 && vi_scaled && mod == stg[0]->mod) {   // no vertex variant could be made (vk_shader_module fell back to the original): the integer fetch chosen above
             // would feed a float input, which Vulkan leaves undefined. Skip the pipeline, as for a format with no fallback

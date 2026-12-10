@@ -4,6 +4,7 @@
 // buffers) and the draw. Render passes open lazily at the first draw or clear after SetRenderTargets and close before anything that is not drawing.
 // Version 1 orders everything with whole-pipeline barriers around passes, copies and dispatches.
 #include "gfx_vk.h"
+#include "gfx_vk_bc_gpu.h"
 #include "gfx_vk_prof.h"
 #include "gfx_vk_slot.h"
 #include "vk_early_kick.h"

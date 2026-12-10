@@ -29,7 +29,8 @@ static struct {
     VkDeviceMemory dst_mem;
     VkDeviceSize dst_cap;
     VkDeviceSize dst_off;
-    uint64_t last_up_gen;
+    VkCommandBuffer last_cb;
+    uint64_t last_gen;
     struct { VkBuffer src, dst; VkDescriptorSet set; } dsc[BC_GPU_DS_CACHE];
     int ndsc;
     uint64_t slices_decoded;
@@ -182,20 +183,22 @@ void vk_bc_batch_flush(vk_bc_batch_t *b) {
     b->n = 0;
 }
 
-int vk_bc_batch_add(vk_bc_batch_t *b, uint64_t up_gen, VkBuffer src_buf, VkDeviceSize src_off,
-                    uint8_t dec, uint32_t w, uint32_t h, uint32_t z, uint8_t dbpp,
-                    VkImageAspectFlags aspect, uint32_t lv, uint32_t ly) {
-    if ((src_off & 3u) != 0) return 0;
+int vk_bc_batch_add_at(vk_bc_batch_t *b, uint64_t cb_gen, VkBuffer src_buf, VkDeviceSize src_off,
+                       uint8_t dec, uint32_t w, uint32_t h, uint32_t z, uint8_t dbpp,
+                       VkImageAspectFlags aspect, uint32_t lv, uint32_t ly,
+                       int32_t ox, int32_t oy, int32_t oz) {
+    if ((src_off & 3u) != 0 || (src_off >> 2) > UINT32_MAX) return 0;
     if (!bc_init()) return 0;
 
     VkDeviceSize out_bytes = (VkDeviceSize)w * h * z * dbpp;
     VkDeviceSize aligned = (out_bytes + 15ull) & ~15ull;
 
-    // On a new upload command buffer, synchronize against prior submission's CopyBufferToImage reads
+    // On a new command buffer or generation, synchronize against prior CopyBufferToImage reads
     // before reusing dst_buf from offset 0, and drop the previous submission's descriptor set cache.
-    if (up_gen != g_bc.last_up_gen) {
-        if (g_bc.last_up_gen != 0) bc_barrier_transfer_to_compute(b->cb);
-        g_bc.last_up_gen = up_gen;
+    if (b->cb != g_bc.last_cb || cb_gen != g_bc.last_gen) {
+        if (g_bc.last_cb != VK_NULL_HANDLE) bc_barrier_transfer_to_compute(b->cb);
+        g_bc.last_cb = b->cb;
+        g_bc.last_gen = cb_gen;
         g_bc.dst_off = 0;
         g_bc.ndsc = 0;
     }
@@ -228,10 +231,16 @@ int vk_bc_batch_add(vk_bc_batch_t *b, uint64_t up_gen, VkBuffer src_buf, VkDevic
     b->copies[b->n++] = (VkBufferImageCopy){
         dst_off, 0, 0,
         {aspect, lv, ly, 1},
-        {0, 0, 0},
+        {ox, oy, oz},
         {w, h, z}
     };
     g_bc.slices_decoded++;
     g_bc.bytes_decoded += out_bytes;
     return 1;
+}
+
+int vk_bc_batch_add(vk_bc_batch_t *b, uint64_t up_gen, VkBuffer src_buf, VkDeviceSize src_off,
+                    uint8_t dec, uint32_t w, uint32_t h, uint32_t z, uint8_t dbpp,
+                    VkImageAspectFlags aspect, uint32_t lv, uint32_t ly) {
+    return vk_bc_batch_add_at(b, up_gen, src_buf, src_off, dec, w, h, z, dbpp, aspect, lv, ly, 0, 0, 0);
 }

@@ -442,11 +442,21 @@ HLE_FORCE("_ZN2nn5audio20AppendAudioOutBufferEPNS0_8AudioOutEPNS0_14AudioOutBuff
 }
 HLE_FORCE("_ZN2nn5audio25GetReleasedAudioOutBufferEPNS0_8AudioOutE", "get a played buffer; NULL if none", gbuf *, h_au_Released, void *g) {
     aout *a = ao(g); gbuf *b = NULL;
+    int more = 0;
     pthread_mutex_lock(&a->m);
     uint32_t rr = atomic_load_explicit(&a->rel_head, memory_order_relaxed);
     uint32_t rw = atomic_load_explicit(&a->rel_tail, memory_order_acquire);
-    if (rr != rw) { b = a->rel[rr & (RELMAX - 1)]; atomic_store_explicit(&a->rel_head, rr + 1, memory_order_release); }
+    if (rr != rw) {
+        b = a->rel[rr & (RELMAX - 1)];
+        atomic_store_explicit(&a->rel_head, rr + 1, memory_order_release);
+        more = (rr + 1 != rw);
+    }
     pthread_mutex_unlock(&a->m);
+    // Keep the auto-clear release event signalled while more played buffers wait to be claimed.
+    // UE4's Switch mixer thread calls GetReleasedAudioOutBuffer once per WaitSystemEvent; if a hitch
+    // finishes both double-buffers before it wakes, coalescing into one event signal leaves one buffer
+    // trapped in rel[] forever (single-buffered, 20% zero-padded underruns).
+    if (more && a->event) hle_signal_system_event(a->event);
     return b;
 }
 

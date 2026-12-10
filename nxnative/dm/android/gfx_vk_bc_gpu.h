@@ -18,4 +18,8 @@ void vk_bc_batch_begin(vk_bc_batch_t *b, VkCommandBuffer cb, VkImage img, VkImag
 int vk_bc_batch_add(vk_bc_batch_t *b, uint64_t up_gen, VkBuffer src_buf, VkDeviceSize src_off,
                     uint8_t dec, uint32_t w, uint32_t h, uint32_t z, uint8_t dbpp,
                     VkImageAspectFlags aspect, uint32_t lv, uint32_t ly);
+int vk_bc_batch_add_at(vk_bc_batch_t *b, uint64_t cb_gen, VkBuffer src_buf, VkDeviceSize src_off,
+                       uint8_t dec, uint32_t w, uint32_t h, uint32_t z, uint8_t dbpp,
+                       VkImageAspectFlags aspect, uint32_t lv, uint32_t ly,
+                       int32_t ox, int32_t oy, int32_t oz);
 void vk_bc_batch_flush(vk_bc_batch_t *b);

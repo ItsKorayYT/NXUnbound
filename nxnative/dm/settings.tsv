@@ -284,6 +284,7 @@ DM_VK_FDZ	bool	1	profile	live	gfx_vk_exec.c	no fragment-depth variants: draws th
 DM_VK_FIRST_SPLIT	int	0	debug	live	gfx_vk_exec.c	split a submission at most once after N draws to overlap GPU kickoff with remaining CPU replay (0 = off)
 DM_VK_FLIPY	bool		debug	live	gfx_vk_exec.c	the old clip-space y convention (pictures flip)
 DM_VK_FMT_4444	bool	0	profile	start	gfx_vk_tex.c	1 = NVN RGBA4 textures (format 0x39) get VK_FORMAT_A4B4G4R4_UNORM_PACK16 where the device samples it, not the 16-bit table value (64033, not a format); Star Ocean First Departure R's UI text
+DM_VK_FP16_CLAMP	bool	1	debug	start	gfx_vk_exec_pipelines.inc	clamp fragment shader float outputs targeting 16-bit SFLOAT colour attachments to [-65504, 65504] to match Maxwell ROP saturation on GPUs whose FP32->FP16 overflow yields +/-Inf (0 for A/B)
 DM_VK_FRONT	int		debug	start	gfx_vk_exec.c	2`
 DM_VK_GS_SPLIT	bool	0	profile	live	gfx_vk_exec.c	1 = split geometry-shader draws (gfx_vk_gs_split.c)
 DM_VK_IMG_BLOCKS	bool		debug	start	gfx_vk_core.c	small images take a slot of a shared memory block (default); 0: every image gets memory of its own (A/B)
@@ -378,6 +379,7 @@ DM_VK_TEXBIND	str		debug	start	gfx_vk_exec.c	once per matching pipeline, a log l
 DM_VK_TEXBIND_DUMP	int		debug	start	gfx_vk_exec.c	writes the storage of that group's first mipmapped texture (`all`: the first 6 slots) as the GPU has it, block-linear, to `$DM_ROOT/texbind_<vs>_<fs>_s<slot>.bin`; the log line beside it has the dimensions and format to deswizzle it offline
 DM_VK_TEXDUMP	hex		debug	start	gfx_vk_exec.c	during the dump, the first sampled image at that pool offset (the trace prints both) is blitted to RGBA16F and dumped with the passes (level 0, up to 6 layers, pass number −100 − layer): a compressed texture such as a BC6H cube map, decoded by the GPU
 DM_VK_TEXDUMP_LEVEL	int		debug	?	gfx_vk_exec.c	=n: that mip level instead of level 0
+DM_VK_TEX_BUDGET_MB	int	1024	debug	start	gfx_vk_tex.c	maximum Vulkan GPU texture memory (MB) before idle CPU-packaged textures are LRU-evicted during sweep (default 1024 on non-BC GPUs, 1536 on BC GPUs, 0 = unlimited)
 DM_VK_TIMELINE	str		debug	live	gfx_vk_prof.c	N[@S]: capture N frames (optionally starting at frame S) of correlated CPU/GPU/display timeline to $DM_ROOT/vk_timeline.tsv
 DM_VK_TRACE_FRAME	str		debug	live	gfx_vk_exec.c	trace every pass of the next submission whose targets match (a whole effect chain in one log); trace lines also describe each sampler (wrap, filters, LOD, border)
 DM_VK_TRACE_PASS	int		debug	live	gfx_vk_exec.c	`-2` lists one submission's passes; `n` logs every draw of pass n once (targets, depth target, textures, pipeline state); the `-2` list also shows each barrier's NVN bits and where each pass was ended from (an offset in `libdmhost.so`), each dispatch's storage buffers (`s<n> <address>+<size>`, for a

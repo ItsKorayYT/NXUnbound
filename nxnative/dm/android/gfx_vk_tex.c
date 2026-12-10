@@ -350,6 +350,7 @@ static vkimg_t *img_new(const tex_t *t, const vkfmt_t *f) {
     if (!(im->mem = vk_image_memory(&req, vk_mem_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT), &moff, &im->sub))) {
         VKRED_ONCE(11, "image memory allocation failed (%llu bytes)", (unsigned long long)req.size); vkDestroyImage(V.dev, im->img, NULL); free(im); return NULL; }
     VKCHK(vkBindImageMemory(V.dev, im->img, im->mem, moff));
+    im->dev_bytes = (uint64_t)req.size;
     im->layout = VK_IMAGE_LAYOUT_UNDEFINED;
     im->opt_layout = (uint8_t)(vk_opt_layout_on() && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT));
     if (lp) dm_load_prof_add(DM_LP_TEX_NEW, 1, req.size, vk_prof_now_ns() - lp_t0);
@@ -441,6 +442,22 @@ static uint64_t pkg_hash(const uint8_t *m, size_t n) {   // 4-lane unrolled FNV-
     for (; i < n; i++) h = (h ^ m[i]) * P;
     return h;
 }
+static uint64_t pkg_level_hash(const tex_t *t, uint32_t lv) {
+    if (!t || !t->mem || lv >= (t->d.levels ? t->d.levels : 1)) return 0;
+    uint64_t loff = nvn_tex_level_offset(&t->d, lv);
+    unsigned levels = t->d.levels ? t->d.levels : 1;
+    uint64_t lend = (lv + 1 < levels) ? nvn_tex_level_offset(&t->d, lv + 1) : t->L.layer_size;
+    if (lend > t->L.size) lend = t->L.size;
+    if (loff >= lend) return 0;
+    return pkg_hash(t->mem + loff, (size_t)(lend - loff));
+}
+void vk_tex_mark_gpu_level(vkimg_t *im, const tex_t *t, uint32_t lv) {
+    if (!im || !t || !t->mem || im->layers != 1 || lv >= 16 || lv >= im->levels) return;
+    if (t->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) return;
+    if (t->pool && (t->pool->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL)) return;
+    im->gpu_levels |= 1u << lv;
+    im->gpu_level_hash[lv] = pkg_level_hash(t, lv);
+}
 static void pkg_upload(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track_writes) {
     struct timespec a, b; clock_gettime(CLOCK_MONOTONIC, &a);
     pkg_upload_(im, t, f, track_writes);
@@ -475,6 +492,7 @@ static void pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track
         if (lp) dm_load_prof_add(DM_LP_PKG_HASH, 1, t->L.size, vk_prof_now_ns() - pt0);
     }
     int linear = (t->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0;
+    int preserve_gpu = (im->layout != VK_IMAGE_LAYOUT_UNDEFINED) && im->gpu_levels && !linear && !im->pkg_sparse && im->layers == 1;
     VkCommandBuffer cb = vk_upload_cmd();
     // pkg_upload_ overwrites every mip level and layer of the image, so a freshly allocated UNDEFINED image
     // needs only a layout transition (not vkCmdClearColorImage + ALL_COMMANDS barrier).
@@ -490,6 +508,10 @@ static void pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, int track
     vk_bc_batch_begin(&bcb, cb, im->img, im->layout);
     VkImageAspectFlags copy_aspect = im->aspect & VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
     for (unsigned lv = 0; lv < im->levels; lv++) {
+        if (preserve_gpu && lv < 16 && ((im->gpu_levels >> lv) & 1u)) {
+            if (pkg_level_hash(t, lv) == im->gpu_level_hash[lv]) continue;
+            im->gpu_levels &= ~(1u << lv);
+        }
         uint32_t w = im->w >> lv ? im->w >> lv : 1, h = im->h >> lv ? im->h >> lv : 1, z = im->d >> lv ? im->d >> lv : 1;
         uint32_t bx = (w + bw - 1) / bw, by = (h + bh - 1) / bh; size_t pitch = (size_t)bx * bpb, slab = pitch * by * z;
         int use_gpu_bc = f->dec && vk_bc_gpu_can_decode(f->dec, w, h, z, f->dbpp);
@@ -568,14 +590,19 @@ static void alias_check(vkimg_t *im) {   // im is about to be sampled
 // stayed: Xenoblade Chronicles 3 streams its field textures through pools that live for good, the device's GPU memory grew by about 470 MB a minute while walking (6.3 GB
 // after 20 minutes) and Android's low-memory killer ended the game. A new image takes over: the images of the same pool over its memory that were not looked up in the
 // last EVICT_KEEP presents go (their memory now holds another texture; one drawn again is made and filled again). Called with g_img_mu held
-enum { EVICT_KEEP = 60 };
-static uint64_t g_img_n, g_img_bytes, g_img_evicted;   // live images and their bytes, images evicted so far (vk_tex_sweep's line)
+enum { EVICT_KEEP = 60, DEAD_EVICT_FRAMES = 300, BUDGET_KEEP_FRAMES = 180 };
+typedef struct { uint64_t pool; int64_t off; } poref_key;
+static nvn_hmap g_poref = {.klen = sizeof(poref_key)};   // (pool, off) → live NVNtexture count (under g_img_mu)
+static uint64_t g_img_n, g_img_bytes, g_img_dev_bytes, g_img_evicted, g_img_dead_evicted;   // live images and their guest/GPU bytes, evicted counts (vk_tex_sweep's line)
 static void img_drop(vkimg_t *im) { if (im->bc_draw) { vkimg_t *d = im->bc_draw; vk_lrz_forget(d); vk_tex_view_drop_all(d); if (d->sub) vk_defer_free_image_sub(d->img, d->sub); else vk_defer_free_image(d->img, d->mem); free(d); }
-    vk_lrz_forget(im); if (im->lin_mem) nvn_dirty_release(im->lin_mem, im->lin_len); if (im->packaged && !im->pkg_released && im->pkg_mem) nvn_dirty_release(im->pkg_mem, im->pkg_len); g_img_n--; g_img_bytes -= im->size > 0 ? (uint64_t)im->size : 0; alias_unlink(im); vk_tex_view_drop_all(im); if (im->full) vk_defer_free_view(im->full); if (im->sub) vk_defer_free_image_sub(im->img, im->sub); else vk_defer_free_image(im->img, im->mem); free(im); }
+    vk_lrz_forget(im); if (im->lin_mem) nvn_dirty_release(im->lin_mem, im->lin_len); if (im->packaged && !im->pkg_released && im->pkg_mem) nvn_dirty_release(im->pkg_mem, im->pkg_len); g_img_n--; g_img_bytes -= im->size > 0 ? (uint64_t)im->size : 0; g_img_dev_bytes -= im->dev_bytes; alias_unlink(im); vk_tex_view_drop_all(im); if (im->full) vk_defer_free_view(im->full); if (im->sub) vk_defer_free_image_sub(im->img, im->sub); else vk_defer_free_image(im->img, im->mem); free(im); }
 static void evict_overlaps(uint64_t pool, int64_t off, int64_t size) {
     akey ks[64]; int n = 0;
     for (uint32_t i = 0; i < g_by_key.cap && n < 64; i++) {
-        vkimg_t *o = g_by_key.vals[i]; if (!o || o->pool != pool || o->off >= off + size || off >= o->off + o->size || g_tex_frame - o->used < EVICT_KEEP) continue;
+        vkimg_t *o = g_by_key.vals[i]; if (!o || o->pool != pool || o->off >= off + size || off >= o->off + o->size) continue;
+        poref_key pk = {o->pool, o->off};
+        int dead = !o->ref_sticky && !nvn_hm_get(&g_poref, &pk) && g_tex_frame > o->used;
+        if (!dead && g_tex_frame - o->used < EVICT_KEEP) continue;
         memcpy(&ks[n++], g_by_key.keys + (size_t)i * g_by_key.klen, sizeof(akey));
     }
     for (int j = 0; j < n; j++) { vkimg_t *o = nvn_hm_get(&g_by_key, &ks[j]); if (!o) continue; nvn_hm_del(&g_by_key, &ks[j]); img_drop(o); g_img_evicted++; }
@@ -603,8 +630,12 @@ static vkimg_t *vk_tex_(const tex_t *t) {
         if (keyed) evict_overlaps(k.pool, t->off, (int64_t)t->L.size);
         im = img_new(t, vk_fmt(k.d.format)); if (!im) { pthread_mutex_unlock(&g_img_mu); return NULL; }
         if (k.family) im->family_formats = texture_family_bit(t->d.format);
-        im->pool = k.pool; im->off = t->off; im->size = (int64_t)t->L.size; im->flags = t->d.flags; g_img_n++; g_img_bytes += t->L.size;
+        im->pool = k.pool; im->off = t->off; im->size = (int64_t)t->L.size; im->flags = t->d.flags; g_img_n++; g_img_bytes += t->L.size; g_img_dev_bytes += im->dev_bytes;
         if (keyed) { alias_link(im); nvn_hm_put(&g_by_key, &k, im); } else nvn_hm_put(&g_by_serial, &t->serial, im);
+    } else if (keyed && im->zero_ref_frame) {
+        poref_key pk = {im->pool, im->off};
+        if (!nvn_hm_get(&g_poref, &pk)) im->ref_sticky = 1;
+        else im->zero_ref_frame = 0;
     }
     im->used = g_tex_frame;
     pthread_mutex_unlock(&g_img_mu);
@@ -650,11 +681,73 @@ enum { PKG_IDLE = 1800, PKG_KEEP = 60, PKG_RUNS = 8000 };   // about 60 s and 2 
 uint64_t g_tex_frame;
 typedef struct { uint64_t used; vkimg_t *im; } pkg_age;
 static int pkg_age_cmp(const void *a, const void *b) { uint64_t x = ((const pkg_age *)a)->used, y = ((const pkg_age *)b)->used; return x < y ? -1 : x > y; }
+typedef struct { uint64_t used; akey k; } evict_cand;
+static int evict_cand_cmp(const void *a, const void *b) { uint64_t x = ((const evict_cand *)a)->used, y = ((const evict_cand *)b)->used; return x < y ? -1 : x > y; }
+static uint64_t tex_budget_bytes(void) {
+    static int64_t cached = -1;
+    if (cached < 0) {
+        const char *e = getenv("DM_VK_TEX_BUDGET_MB");
+        if (e && *e) cached = (int64_t)strtoull(e, NULL, 10) << 20;
+        else cached = (int64_t)(V.has_bc ? 1536ull : 1024ull) << 20;
+    }
+    return (uint64_t)cached;
+}
 void vk_tex_sweep(void) {
     if (++g_tex_frame % 300) return;
     int lp = dm_load_prof_enabled(); uint64_t sw0 = lp ? vk_prof_now_ns() : 0;
-    uint64_t idle = 0, lru = 0, before = nvn_dirty_released();
+    uint64_t idle = 0, lru = 0, dead_n = 0, budget_n = 0, before = nvn_dirty_released();
     pthread_mutex_lock(&g_img_mu);
+    // 1) Evict finalized-and-idle images whose NVNtexture refcount at (pool, off) has stayed zero for DEAD_EVICT_FRAMES.
+    //    Any image looked up while at zero refs is marked ref_sticky and never evicted by this pass.
+    akey *dead_ks = NULL; size_t ndead = 0, capdead = 0;
+    for (uint32_t i = 0; i < g_by_key.cap; i++) {
+        vkimg_t *im = g_by_key.vals[i];
+        if (!im || im->ref_sticky) continue;
+        poref_key pk = {im->pool, im->off};
+        if (nvn_hm_get(&g_poref, &pk)) { im->zero_ref_frame = 0; continue; }
+        if (!im->zero_ref_frame) { im->zero_ref_frame = g_tex_frame; continue; }
+        if (g_tex_frame - im->zero_ref_frame >= DEAD_EVICT_FRAMES && g_tex_frame - im->used >= DEAD_EVICT_FRAMES) {
+            if (ndead == capdead) { capdead = capdead ? capdead * 2 : 256; akey *nw = realloc(dead_ks, capdead * sizeof *nw); if (!nw) break; dead_ks = nw; }
+            memcpy(&dead_ks[ndead++], g_by_key.keys + (size_t)i * g_by_key.klen, sizeof(akey));
+        }
+    }
+    for (size_t j = 0; j < ndead; j++) {
+        vkimg_t *im = nvn_hm_get(&g_by_key, &dead_ks[j]);
+        if (!im) continue;
+        nvn_hm_del(&g_by_key, &dead_ks[j]);
+        img_drop(im);
+        dead_n++;
+        g_img_dead_evicted++;
+    }
+    free(dead_ks);
+    // 2) If actual Vulkan GPU texture memory still exceeds the budget, LRU-evict idle pure-packaged CPU textures
+    //    (losslessly re-uploaded from guest RAM on next draw).
+    uint64_t budget = tex_budget_bytes();
+    if (budget && g_img_dev_bytes > budget) {
+        evict_cand *ec = NULL; size_t nec = 0, capec = 0;
+        for (uint32_t i = 0; i < g_by_key.cap; i++) {
+            vkimg_t *im = g_by_key.vals[i];
+            if (!im || !im->packaged || im->gpu_w || im->gpu_levels || im->pkg_sparse) continue;
+            if (g_tex_frame - im->used < BUDGET_KEEP_FRAMES) continue;
+            if (nec == capec) { capec = capec ? capec * 2 : 512; evict_cand *nw = realloc(ec, capec * sizeof *nw); if (!nw) break; ec = nw; }
+            ec[nec].used = im->used;
+            memcpy(&ec[nec].k, g_by_key.keys + (size_t)i * g_by_key.klen, sizeof(akey));
+            nec++;
+        }
+        if (nec) {
+            qsort(ec, nec, sizeof *ec, evict_cand_cmp);
+            uint64_t target = budget * 3 / 4;
+            for (size_t j = 0; j < nec && g_img_dev_bytes > target; j++) {
+                vkimg_t *im = nvn_hm_get(&g_by_key, &ec[j].k);
+                if (!im) continue;
+                nvn_hm_del(&g_by_key, &ec[j].k);
+                img_drop(im);
+                budget_n++;
+                g_img_dead_evicted++;
+            }
+        }
+        free(ec);
+    }
     pkg_age *v = NULL; size_t nv = 0, cap = 0;
     for (int m = 0; m < 2; m++) {
         nvn_hmap *h = m ? &g_by_serial : &g_by_key;
@@ -679,26 +772,44 @@ void vk_tex_sweep(void) {
             runs = nvn_dirty_runs();
         }
     }
+    uint64_t live_n = g_img_n, live_mb = g_img_bytes, live_dev_mb = g_img_dev_bytes, ev_ovl = g_img_evicted, ev_dead = g_img_dead_evicted;
     pthread_mutex_unlock(&g_img_mu);
     free(v);
+    vk_imgblk_trim();
+    vk_zcf_trim(10000000000ull);
     if (lp) dm_load_prof_add(DM_LP_SWEEP, 1, 0, vk_prof_now_ns() - sw0);
     static uint64_t total; total += idle + lru;
-    if (g_tex_frame % 3000 == 0) VKLOG("images: %llu live, %.0f MB of textures, %llu evicted so far (a newer texture over their memory)", (unsigned long long)g_img_n, g_img_bytes / 1048576.0, (unsigned long long)g_img_evicted);
+    if (g_tex_frame % 3000 == 0 || dead_n >= 64 || budget_n >= 32)
+        VKLOG("images: %llu live, %.0f MB guest / %.0f MB GPU, %llu overlap-evicted, %llu idle-evicted",
+              (unsigned long long)live_n, live_mb / 1048576.0, live_dev_mb / 1048576.0,
+              (unsigned long long)ev_ovl, (unsigned long long)ev_dead);
     if ((idle || lru) && (g_tex_frame % 3000 == 0 || lru)) VKLOG("packaged textures: %llu not drawn for %d presents and %llu least recently drawn released their write protection (%llu pages; %llu so far); %d protected runs",
                     (unsigned long long)idle, PKG_IDLE, (unsigned long long)lru, (unsigned long long)(nvn_dirty_released() - before), (unsigned long long)total, runs);
 }
+static void tex_release_drop_pool_refs(uint64_t pool);
 // The keys are gathered first, 64 a pass, then deleted (a delete rehashes the table): a rescan from the start after each delete went over the whole table once per image,
 // under the lock the replay's texture lookups take, for each of the pools Pokémon Scarlet drops while a capture loads
 void vk_tex_drop_pool(const void *pool) {   // the pool is finalized: its textures' images go once the GPU is done with them
+    uint64_t pl = (uint64_t)(uintptr_t)pool;
+    tex_release_drop_pool_refs(pl);
     pthread_mutex_lock(&g_img_mu);
     for (int n = 64; n == 64;) {
         akey ks[64]; n = 0;
         for (uint32_t i = 0; i < g_by_key.cap && n < 64; i++) {
             if (!g_by_key.vals[i]) continue;
             memcpy(&ks[n], g_by_key.keys + (size_t)i * g_by_key.klen, sizeof ks[n]);
-            if (ks[n].pool == (uint64_t)(uintptr_t)pool) n++;
+            if (ks[n].pool == pl) n++;
         }
         for (int j = 0; j < n; j++) { vkimg_t *im = nvn_hm_get(&g_by_key, &ks[j]); if (!im) continue; nvn_hm_del(&g_by_key, &ks[j]); img_drop(im); }
+    }
+    for (int n = 64; n == 64;) {
+        poref_key pks[64]; n = 0;
+        for (uint32_t i = 0; i < g_poref.cap && n < 64; i++) {
+            if (!g_poref.vals[i]) continue;
+            memcpy(&pks[n], g_poref.keys + (size_t)i * g_poref.klen, sizeof pks[n]);
+            if (pks[n].pool == pl) n++;
+        }
+        for (int j = 0; j < n; j++) nvn_hm_del(&g_poref, &pks[j]);
     }
     pthread_mutex_unlock(&g_img_mu);
 }
@@ -806,30 +917,89 @@ static int packaged_tex(const tex_t *t) {
     pthread_mutex_lock(&g_cw_mu); int r = nvn_hm_get(&g_cpu_written, &t->serial) != NULL; pthread_mutex_unlock(&g_cw_mu);
     return r;
 }
-void mtl_tex_init(const tex_t *t) { (void)t; }
+void mtl_tex_init(const tex_t *t) {
+    if (!t || !t->pool || t->d.target == NVN_TEXTURE_TARGET_BUFFER) return;
+    poref_key pk = {(uint64_t)(uintptr_t)t->pool, t->off};
+    pthread_mutex_lock(&g_img_mu);
+    uintptr_t cnt = (uintptr_t)nvn_hm_get(&g_poref, &pk);
+    nvn_hm_put(&g_poref, &pk, (void *)(cnt + 1));
+    pthread_mutex_unlock(&g_img_mu);
+}
 // A released serial's mark goes once no queued job can still bind it: under asynchronous replay (nvn_jobs_queued, hle_nvn.c) a texture Finalized between submit and replay is still
 // drawn by that submission, whose first use of it decides its content, and a mark deleted at once would have made it a GPU-only image of zeros there. The deletion waits for the
 // replay of the first job queued after the release (vk_tex_release_drain, from vk_exec_reset); without a replay thread it is at once
 uint64_t nvn_jobs_queued(void); uint64_t nvn_replaying_job(void);
-typedef struct { uint64_t serial, seq; } cwrel_t;
+typedef struct { uint64_t serial, seq, pool; int64_t off; uint8_t is_buf; } cwrel_t;
 static cwrel_t *g_cwrel; static int g_ncwrel, g_capcwrel;   // under g_cw_mu
-void mtl_tex_release(tex_t *t) {   // images belong to their storage key, dropped with the pool; the serial's CPU-written mark goes (serials are never reused: kept, the table grew by one entry per CPU-written texture made)
+static void poref_dec_and_drop_serial_locked(uint64_t serial, uint64_t pool, int64_t off, uint8_t is_buf) {
+    if (!is_buf) {
+        if (pool) {
+            poref_key pk = {pool, off};
+            uintptr_t cnt = (uintptr_t)nvn_hm_get(&g_poref, &pk);
+            if (cnt > 1) nvn_hm_put(&g_poref, &pk, (void *)(cnt - 1));
+            else if (cnt == 1) nvn_hm_del(&g_poref, &pk);
+        } else {
+            vkimg_t *im = nvn_hm_get(&g_by_serial, &serial);
+            if (im) { nvn_hm_del(&g_by_serial, &serial); img_drop(im); }
+        }
+    }
+}
+static void tex_release_drop_pool_refs(uint64_t pool) {
+    pthread_mutex_lock(&g_cw_mu);
+    for (int i = 0; i < g_ncwrel; i++) if (g_cwrel[i].pool == pool) { g_cwrel[i].pool = 0; g_cwrel[i].is_buf = 1; }
+    pthread_mutex_unlock(&g_cw_mu);
+}
+void mtl_tex_release(tex_t *t) {   // images belong to their storage key; live NVNtexture refcounts drop once queued replay jobs pass this release
     if (!t->serial) return;
     uint64_t seq = nvn_jobs_queued();
+    uint64_t pool = (uint64_t)(uintptr_t)t->pool;
+    int64_t off = t->off;
+    uint8_t is_buf = t->d.target == NVN_TEXTURE_TARGET_BUFFER ? 1 : 0;
     pthread_mutex_lock(&g_cw_mu);
-    if (!seq) nvn_hm_del(&g_cpu_written, &t->serial);
-    else if (nvn_hm_get(&g_cpu_written, &t->serial)) {
+    if (!seq) {
+        nvn_hm_del(&g_cpu_written, &t->serial);
+        pthread_mutex_unlock(&g_cw_mu);
+        if (!is_buf) {
+            pthread_mutex_lock(&g_img_mu);
+            poref_dec_and_drop_serial_locked(t->serial, pool, off, is_buf);
+            pthread_mutex_unlock(&g_img_mu);
+        }
+        return;
+    }
+    if (nvn_hm_get(&g_cpu_written, &t->serial) || !is_buf) {
         if (g_ncwrel == g_capcwrel) { g_capcwrel = g_capcwrel ? 2 * g_capcwrel : 256; g_cwrel = realloc(g_cwrel, sizeof *g_cwrel * (size_t)g_capcwrel); if (!g_cwrel) die("[vk] texture release list allocation failed"); }
-        g_cwrel[g_ncwrel++] = (cwrel_t){t->serial, seq};
+        g_cwrel[g_ncwrel++] = (cwrel_t){t->serial, seq, pool, off, is_buf};
     }
     pthread_mutex_unlock(&g_cw_mu);
 }
 void vk_tex_release_drain(void) {   // the replay thread, at each submission (vk_exec_reset): the releases made before the job being replayed was queued
     uint64_t job = nvn_replaying_job(); if (!job) return;
+    cwrel_t stack_done[128]; cwrel_t *done = stack_done; int ndone = 0, capdone = 128;
     pthread_mutex_lock(&g_cw_mu);
-    int o = 0; for (int i = 0; i < g_ncwrel; i++) { if (g_cwrel[i].seq < job) nvn_hm_del(&g_cpu_written, &g_cwrel[i].serial); else g_cwrel[o++] = g_cwrel[i]; }
+    int o = 0;
+    for (int i = 0; i < g_ncwrel; i++) {
+        if (g_cwrel[i].seq < job) {
+            nvn_hm_del(&g_cpu_written, &g_cwrel[i].serial);
+            if (!g_cwrel[i].is_buf) {
+                if (ndone == capdone) {
+                    int ncap = capdone * 2;
+                    cwrel_t *nw = done == stack_done ? malloc((size_t)ncap * sizeof *nw) : realloc(done, (size_t)ncap * sizeof *nw);
+                    if (nw) { if (done == stack_done) memcpy(nw, stack_done, (size_t)ndone * sizeof *nw); done = nw; capdone = ncap; }
+                }
+                if (ndone < capdone) done[ndone++] = g_cwrel[i];
+            }
+        } else {
+            g_cwrel[o++] = g_cwrel[i];
+        }
+    }
     g_ncwrel = o;
     pthread_mutex_unlock(&g_cw_mu);
+    if (ndone) {
+        pthread_mutex_lock(&g_img_mu);
+        for (int i = 0; i < ndone; i++) poref_dec_and_drop_serial_locked(done[i].serial, done[i].pool, done[i].off, done[i].is_buf);
+        pthread_mutex_unlock(&g_img_mu);
+    }
+    if (done != stack_done) free(done);
 }
 int mtl_tex_gpu_owned(uint64_t serial) { (void)serial; return 0; }
 

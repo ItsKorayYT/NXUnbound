@@ -668,10 +668,11 @@ static VkShaderModule vk_shader_module_(vkshader_t *s, uint64_t um, uint64_t im,
 VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint64_t vi, int depth_clip) { extern int g_prof_on; extern uint64_t g_prof_ns[8]; struct timespec a, b; if (g_prof_on) clock_gettime(CLOCK_MONOTONIC, &a);
     VkShaderModule m = vk_shader_module_(s, um, im, xo, fd, vi, depth_clip); if (g_prof_on) { clock_gettime(CLOCK_MONOTONIC, &b); g_prof_ns[3] += (uint64_t)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec)); } return m; }
 static VkShaderModule vk_shader_module_(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint64_t vi, int depth_clip) {
-    int dual = fd >> 1 & 1; fd &= 1;   // fd bit 1: the dual-source variant
+    int dual = fd >> 1 & 1; int fp16 = (fd >> 8) & 0xff; fd &= 1;   // fd bit 1: dual-source; bits 8..15: FP16 colour target clamp mask
     if (fd && (s->stage != 1 || s->depth_repl)) fd = 0;
     if (dual && s->stage != 1) dual = 0;
-    int variant_flags = fd | dual << 1 | depth_clip << 2;
+    if (fp16 && s->stage != 1) fp16 = 0;
+    int variant_flags = fd | dual << 1 | depth_clip << 2 | fp16 << 8;
     if (!(um | im | xo | (uint64_t)variant_flags | vi) || !s->spv) return s->mod;
     if (xo == 1u << 31) {   // DM_VK_SPV_ALT
         pthread_mutex_lock(&g_sh_mu); for (int i = 0; i < s->nvar; i++) if (s->var[i].um == 0 && s->var[i].im == 0 && s->var[i].xo == xo) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
@@ -691,6 +692,11 @@ static VkShaderModule vk_shader_module_(vkshader_t *s, uint64_t um, uint64_t im,
         if (w && s->stage == 0) { uint32_t n3 = 0, *w3 = spv_vs_init(w, nw, &n3); if (w3) { free(w); w = w3; nw = n3; } } }   // the added outputs start as (0, 0, 0, 1) too
     if (fd && (w || !(nb || xo))) { uint32_t n2 = 0, *w2 = spv_frag_depth(w ? w : s->spv, nw, &n2); free(w); w = w2; nw = n2; }
     if (dual && (w || !(nb || xo || fd))) { uint32_t n2 = 0, *w2 = spv_dual(w ? w : s->spv, nw, &n2); free(w); w = w2; nw = n2; }
+    int fp16_clamped = 0;
+    if (fp16 && (w || !(nb || xo || fd || dual))) {
+        uint32_t n2 = 0, *w2 = spv_fp16_clamp(w ? w : s->spv, nw, (uint32_t)fp16, &n2);
+        if (w2) { free(w); w = w2; nw = n2; fp16_clamped = 1; }
+    }
     if (vi) { uint32_t n2 = 0, *w2 = spv_vertex_signedness(w ? w : s->spv, nw, vi, &n2); free(w); w = w2; nw = n2; }
     int remapped = 0;
     if (depth_clip) {
@@ -706,21 +712,26 @@ static VkShaderModule vk_shader_module_(vkshader_t *s, uint64_t um, uint64_t im,
         VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)nw * 4, w};
         VkResult vr = vkCreateShaderModule(V.dev, &ci, NULL, &m);
         if (lp) dm_load_prof_add(DM_LP_SH_MOD, 1, (uint64_t)nw * 4, vk_prof_now_ns() - m0);
-        if (vr) { m = s->mod; VKLOG("[RED] shader %016llx: its variant was refused (bindings %#llx / %#llx, outputs %#x, fragment depth %d, dual source %d)", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, dual); }
+        if (vr) { m = s->mod; VKLOG("[RED] shader %016llx: its variant was refused (bindings %#llx / %#llx, outputs %#x, fragment depth %d, dual source %d, fp16 %#x)", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, dual, fp16); }
         else {
             created_new = 1;
             if (remapped) {
                 static _Atomic int said;
                 if (!atomic_exchange(&said, 1)) VKLOG("negative-one-to-one depth is remapped in the raster position shader");
             }
-            if (!remapped || nb || xo || vi) {
+            if (fp16_clamped) {
+                static _Atomic int said_fp16;
+                if (!atomic_exchange(&said_fp16, 1)) VKLOG("floating-point 16-bit render target outputs are clamped to [-65504, 65504]");
+            }
+            if ((!remapped && !fp16_clamped) || nb || xo || fd || dual || vi) {
                 static _Atomic int nvar_log;
                 if (atomic_fetch_add(&nvar_log, 1) < 16)
                     VKLOG("shader %016llx: variant for bindings %#llx (uint texels) %#llx (int texels), outputs added %#x, fragment depth written %d, dual source %d", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, dual);
             }
         }
         free(w); }
-    else VKLOG("[RED] shader %016llx: no variant could be made (bindings %#llx / %#llx, outputs %#x, fragment depth %d, dual source %d)", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, dual);
+    else if (nb || xo || fd || dual || vi || depth_clip)
+        VKLOG("[RED] shader %016llx: no variant could be made (bindings %#llx / %#llx, outputs %#x, fragment depth %d, dual source %d)", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, dual);
     if (lp) lt0 = vk_prof_now_ns();
     pthread_mutex_lock(&g_sh_mu);
     if (lp) dm_load_prof_add(DM_LP_SH_LOCK_WAIT, 1, 0, vk_prof_now_ns() - lt0);

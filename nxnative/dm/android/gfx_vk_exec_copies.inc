@@ -22,6 +22,7 @@ static int copy_buffer_span(const VkBufferImageCopy *r, const vkfmt_t *f, uint32
     if (image_rows > UINT64_MAX / pitch) return 0;
     return copy_span_bytes(tight, pitch, pitch * image_rows, rows, slices, span);
 }
+static uint64_t g_b2t_gen = 1;
 static void copy_b2t(const p_copy_b2t *c, int to_texture) {
     vk_end_pass_land();
     vkimg_t *im = vk_tex(c->tex); const vkfmt_t *f = vk_fmt(c->tex->d.format);
@@ -38,7 +39,18 @@ static void copy_b2t(const p_copy_b2t *c, int to_texture) {
     VkBufferImageCopy r = {0, rowlen, imgh, sub_of(im, &c->view, c->has_view, c->r.zoffset), {c->r.xoffset, c->r.yoffset, layered ? 0 : c->r.zoffset},
                            {w, h, layered ? 1 : depth}};
     if (layered) r.imageSubresource.layerCount = depth;
-    VkCommandBuffer cb = vk_cmd(); vk_tex_prepare(cb, im); vk_img_barrier_all(cb);
+    VkCommandBuffer cb = vk_cmd();
+    int full_overwrite = to_texture && im->layout == VK_IMAGE_LAYOUT_UNDEFINED &&
+        im->levels == 1 && im->layers == 1 &&
+        r.imageOffset.x == 0 && r.imageOffset.y == 0 && r.imageOffset.z == 0 &&
+        r.imageExtent.width == im->w && r.imageExtent.height == im->h && r.imageExtent.depth == im->d;
+    if (full_overwrite) vk_img_transition(cb, im, im->opt_layout ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL);
+    else vk_tex_prepare(cb, im);
+    uint32_t lv_bit = 1u << (r.imageSubresource.mipLevel < 32 ? r.imageSubresource.mipLevel : 31);
+    int same_sub = to_texture && im->b2t_gen == g_b2t_gen && (im->b2t_mips & lv_bit);
+    if (!to_texture || !g_bar_coalesce || (g_bar_dirty != 0 && g_bar_dirty != 4) || same_sub) {
+        vk_img_barrier_all(cb); g_bar_full_gen++; g_b2t_gen++; g_bar_need_full = 0; g_vs_read_rt = 0; g_bar_dirty = 0;
+    }
     uint64_t span;
     if (!copy_buffer_span(&r, f, depth, &span) || span > UINT64_MAX - c->src) { VKRED_ONCE(74, "buffer ↔ texture copy extent overflows: skipped"); return; }
     int decode = f->dec && to_texture;
@@ -75,29 +87,116 @@ static void copy_b2t(const p_copy_b2t *c, int to_texture) {
                 r.imageSubresource.baseArrayLayer, r.imageSubresource.layerCount, im->w, im->h, im->d, im->layers, im->levels, (unsigned)c->tex->d.format, (unsigned long long)c->src, (unsigned long long)need);
         }
     }
+    int gpu_bc_done = 0;
     if (decode) {
         uint64_t pixels = (uint64_t)w * h;
         uint64_t out64 = pixels * f->dbpp;
         if (!f->dbpp || out64 > SIZE_MAX || depth > SIZE_MAX / out64 || span > SIZE_MAX) { VKRED_ONCE(74, "BC buffer ↔ texture copy is too large to decode: skipped"); return; }
-        size_t out = (size_t)out64, pitch = S.row_stride > 0 ? (size_t)S.row_stride : (size_t)(((uint64_t)w + bw - 1) / bw) * f->bpb;
-        size_t slice = S.image_stride > 0 ? (size_t)S.image_stride : pitch * (((size_t)h + bh - 1) / bh);
-        uint8_t *raw = malloc((size_t)span); if (!raw) { VKRED_ONCE(75, "BC buffer ↔ texture copy could not allocate a CPU snapshot: skipped"); return; }
-        vk_ubd_read(c->src, span, raw);
-        VkBuffer sb; VkDeviceSize so; uint8_t *p = vk_scratch(out * depth, 16, &sb, &so);
-        for (uint32_t z = 0; z < depth; z++) vk_bc_decode(f, raw + (size_t)z * slice, pitch, w, h, 1, p + (size_t)z * out);
-        free(raw); b = sb; r.bufferOffset = so; r.bufferRowLength = 0; r.bufferImageHeight = 0;
+        uint64_t cols = ((uint64_t)w + bw - 1) / bw, rows = ((uint64_t)h + bh - 1) / bh;
+        size_t tight = (size_t)(cols * f->bpb);
+        size_t out = (size_t)out64, pitch = S.row_stride > 0 ? (size_t)S.row_stride : tight;
+        size_t slice = S.image_stride > 0 ? (size_t)S.image_stride : pitch * (size_t)rows;
+        int sparse_src = nvn_sparse_address_pool(c->src, 1) != NULL;
+        int ubd_ovl = vk_ubd_overlaps(c->src, span);
+        if (vk_bc_gpu_can_decode(f->dec, w, h, 1, f->dbpp)) {
+            int direct = !sparse_src && !ubd_ovl && pitch == tight && (o & 3u) == 0 &&
+                         (depth == 1 || (slice & 3u) == 0) &&
+                         V.props.limits.maxStorageBufferRange >= (256ull << 20);
+            VkBuffer src_b = b;
+            VkDeviceSize src_o = o;
+            size_t src_slice = slice;
+            int staged_ok = direct;
+            if (!direct) {
+                size_t tight_slice = tight * (size_t)rows;
+                if (tight_slice && depth <= SIZE_MAX / tight_slice) {
+                    size_t total_bc = tight_slice * depth;
+                    VkBuffer sb; VkDeviceSize so;
+                    uint8_t *dst_bc = vk_scratch(total_bc, 16, &sb, &so);
+                    if (!sparse_src && !ubd_ovl && pitch == tight && slice == tight_slice) {
+                        memcpy(dst_bc, (const void *)(uintptr_t)c->src, total_bc);
+                        src_b = sb; src_o = so; src_slice = tight_slice; staged_ok = 1;
+                    } else if (!sparse_src && !ubd_ovl) {
+                        const uint8_t *src_p = (const uint8_t *)(uintptr_t)c->src;
+                        for (uint32_t z = 0; z < depth; z++)
+                            for (size_t y = 0; y < (size_t)rows; y++)
+                                memcpy(dst_bc + (size_t)z * tight_slice + y * tight, src_p + (size_t)z * slice + y * pitch, tight);
+                        src_b = sb; src_o = so; src_slice = tight_slice; staged_ok = 1;
+                    } else {
+                        uint8_t *raw = malloc((size_t)span);
+                        if (raw) {
+                            vk_ubd_read(c->src, span, raw);
+                            for (uint32_t z = 0; z < depth; z++)
+                                for (size_t y = 0; y < (size_t)rows; y++)
+                                    memcpy(dst_bc + (size_t)z * tight_slice + y * tight, raw + (size_t)z * slice + y * pitch, tight);
+                            free(raw);
+                            src_b = sb; src_o = so; src_slice = tight_slice; staged_ok = 1;
+                        }
+                    }
+                }
+            }
+            if (staged_ok) {
+                extern uint64_t g_cmd_gen;
+                if (im->opt_layout) vk_img_transition(cb, im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                vk_bc_batch_t bcb;
+                vk_bc_batch_begin(&bcb, cb, im->img, im->layout);
+                int all_ok = 1;
+                if (!layered && depth > 1 && src_slice == tight * (size_t)rows) {
+                    all_ok = vk_bc_batch_add_at(&bcb, g_cmd_gen, src_b, src_o, f->dec, w, h, depth, f->dbpp,
+                                                r.imageSubresource.aspectMask, r.imageSubresource.mipLevel,
+                                                r.imageSubresource.baseArrayLayer, r.imageOffset.x, r.imageOffset.y, r.imageOffset.z);
+                } else {
+                    for (uint32_t z = 0; z < depth && all_ok; z++) {
+                        uint32_t ly = layered ? (r.imageSubresource.baseArrayLayer + z) : r.imageSubresource.baseArrayLayer;
+                        int32_t oz = layered ? 0 : (r.imageOffset.z + (int32_t)z);
+                        all_ok = vk_bc_batch_add_at(&bcb, g_cmd_gen, src_b, src_o + (VkDeviceSize)z * src_slice,
+                                                    f->dec, w, h, 1, f->dbpp,
+                                                    r.imageSubresource.aspectMask, r.imageSubresource.mipLevel,
+                                                    ly, r.imageOffset.x, r.imageOffset.y, oz);
+                    }
+                }
+                if (all_ok) {
+                    vk_bc_batch_flush(&bcb);
+                    im->gpu_w = 1;
+                    S.bound_pipe = VK_NULL_HANDLE;
+                    gpu_bc_done = 1;
+                }
+            }
+        }
+        if (!gpu_bc_done) {
+            const uint8_t *src_bytes = NULL;
+            uint8_t *raw = NULL;
+            if (!sparse_src && !ubd_ovl) {
+                src_bytes = (const uint8_t *)(uintptr_t)c->src;
+            } else {
+                raw = malloc((size_t)span);
+                if (!raw) { VKRED_ONCE(75, "BC buffer ↔ texture copy could not allocate a CPU snapshot: skipped"); return; }
+                vk_ubd_read(c->src, span, raw);
+                src_bytes = raw;
+            }
+            VkBuffer sb; VkDeviceSize so; uint8_t *p = vk_scratch(out * depth, 16, &sb, &so);
+            for (uint32_t z = 0; z < depth; z++) vk_bc_decode(f, src_bytes + (size_t)z * slice, pitch, w, h, 1, p + (size_t)z * out);
+            free(raw); b = sb; r.bufferOffset = so; r.bufferRowLength = 0; r.bufferImageHeight = 0;
+        }
     } else r.bufferOffset = o;
     if (g_watch_off >= 0) { char w[96]; snprintf(w, sizeof w, "buffer copy %s (buffer %#llx, %dx%d)", to_texture ? "destination" : "source", (unsigned long long)c->src, c->r.width, c->r.height); vk_watch(im, w); }
     if (to_texture) {
-        if (im->opt_layout) vk_img_transition(cb, im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        vkCmdCopyBufferToImage(cb, b, im->img, im->layout, 1, &r); im->gpu_w = 1;
+        if (!gpu_bc_done) {
+            if (im->opt_layout) vk_img_transition(cb, im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            vkCmdCopyBufferToImage(cb, b, im->img, im->layout, 1, &r); im->gpu_w = 1;
+        }
     } else {
         if (im->opt_layout) vk_img_transition(cb, im, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         vkCmdCopyImageToBuffer(cb, im->img, im->layout, b, 1, &r);
         void vk_gpu_wrote(uint64_t a, uint64_t n); vk_gpu_wrote(c->src, span); vk_readback_unknown();
     }
     if (im->opt_layout) vk_img_transition(cb, im, vk_img_rest_layout(im));
-    vk_img_barrier_all(cb); g_bar_full_gen++; g_bar_need_full = 0; g_vs_read_rt = 0; g_bar_dirty = 0;
+    if (to_texture && g_bar_coalesce) {
+        if (im->b2t_gen != g_b2t_gen) { im->b2t_gen = g_b2t_gen; im->b2t_mips = 0; }
+        im->b2t_mips |= lv_bit;
+        g_bar_need_full = 1; g_bar_dirty = 4;
+    } else {
+        vk_img_barrier_all(cb); g_bar_full_gen++; g_b2t_gen++; g_bar_need_full = 0; g_vs_read_rt = 0; g_bar_dirty = 0;
+    }
 }
 // Scaled copies of depth and stencil: Adreno blits no depth-stencil format (Pokémon Legends: Arceus copies its 1920x1080 D24S8 depth to a 480x270 one, which stayed unwritten), so each
 // aspect goes image → buffer, through dm/android/shaders/depthscale.comp (the nearest texel), buffer → image. Two device buffers kept from copy to copy, grown when a region needs more
@@ -263,7 +362,7 @@ static void copy_t2t(const p_copy_t2t *c) {
     // to both images' levels, a copy with nothing left is skipped
     int32_t sw = (int32_t)(s->w >> ss.mipLevel ? s->w >> ss.mipLevel : 1), sh = (int32_t)(s->h >> ss.mipLevel ? s->h >> ss.mipLevel : 1);
     int32_t dw = (int32_t)(d->w >> ds.mipLevel ? d->w >> ds.mipLevel : 1), dh = (int32_t)(d->h >> ds.mipLevel ? d->h >> ds.mipLevel : 1);
-    p_copy_t2t k = *c; c = &k; d->gpu_w = 1;
+    p_copy_t2t k = *c; c = &k; d->gpu_w = 1; vk_tex_mark_gpu_level(d, k.dst, ds.mipLevel);
     // NVNcopyFlags: LINEAR_FILTER 1, ENGINE_2D 2 (nothing to do here), MIRROR_X 4, MIRROR_Y 8, MIRROR_Z 0x10: a mirrored copy is a blit with the destination's offsets
     // swapped. Pokémon Sword 1.3.2 captures its picture for a door's fade with MIRROR_Y (its lower-left origin image turned over) and draws it back; copied
     // unmirrored, the fade showed the room upside down for 7 frames (Odin 2, 2026-11-13)

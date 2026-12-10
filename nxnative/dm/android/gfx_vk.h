@@ -78,6 +78,7 @@ uint32_t *spv_one_lane(const uint32_t *w, uint32_t nw, uint32_t ops, uint32_t *o
 uint32_t *spv_ubo_component(const uint32_t *w, uint32_t nw, uint32_t *onw, uint32_t *nsites);
 uint32_t *spv_gs_split(const uint32_t *w, uint32_t nw, int mode, uint32_t *onw, char *why, size_t nwhy);
 uint32_t *spv_depth_clip(const uint32_t *w, uint32_t nw, int stage, uint32_t *out_words);
+uint32_t *spv_fp16_clamp(const uint32_t *w, uint32_t nw, uint32_t loc_mask, uint32_t *out_words);
 uint32_t vk_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid);
 void vk_init(void);   // once, from mtl_init or the first use
 
@@ -105,6 +106,8 @@ void vk_defer_free_buffer(VkBuffer b, VkDeviceMemory m);   // destroyed once the
 void vk_defer_free_image(VkImage i, VkDeviceMemory m);
 VkDeviceMemory vk_image_memory(const VkMemoryRequirements *req, uint32_t type, VkDeviceSize *off, void **sub);   // NULL on failure; *sub: a slot of a shared block, or NULL (memory of its own)
 void vk_defer_free_image_sub(VkImage i, void *sub);
+void vk_imgblk_trim(void);
+void vk_zcf_trim(uint64_t max_idle_ns);
 void vk_defer_free_view(VkImageView v);
 void vk_defer_free_bview(VkBufferView v);   // a texel buffer view, destroyed when this submission completes
 VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout l);    // from this submission's descriptor pools
@@ -131,10 +134,17 @@ struct vkimg {
     const uint8_t *pkg_mem; size_t pkg_len; uint64_t pkg_used; int pkg_released;   // its storage, the present it was last drawn at, protection given up (vk_tex_sweep)
     uint64_t pkg_vgen; int pkg_sparse;   // a texture of a sparse virtual pool (read through its page table, nvn_sparse_copy): the mapping generation at its upload
     uint64_t used;                  // the present it was last looked up at (vk_tex: evict_overlaps)
+    uint64_t dev_bytes;             // actual Vulkan device memory allocation bytes (req.size)
+    uint64_t zero_ref_frame;        // first sweep present where no live NVNtexture existed at (pool, off)
+    uint8_t ref_sticky;             // 1: looked up while zero live NVNtexture refs (game samples finalized texture via ID table)
+    uint64_t b2t_gen;               // copy_b2t barrier batch generation that last wrote this image
+    uint32_t b2t_mips;              // bitmask of mip levels written by copy_b2t in b2t_gen
     int looked;                     // looked up inside a submission once (vk_tex: its first use, when its content is decided; a lookup outside one records nothing)
     uint64_t rt_last, rt_frames;     // as an attachment: 1 + the present it was last drawn in, and in how many presents in a row up to it (gfx_vk_exec.c async_pipe)
     uint64_t fdz_frame;             // depth images: 1 + the present at which a fragment shader that replaces depth last wrote it (gfx_vk_exec.c fdz)
     int gpu_w;                      // the GPU wrote it: an attachment, a storage image, a copy or clear destination (gfx_vk_exec.c); lin_copy keeps that until the CPU writes its storage
+    uint32_t gpu_levels;            // mip levels written by GPU texture copies (preserved on CPU re-uploads while their storage bytes are unchanged)
+    uint64_t gpu_level_hash[16];    // storage hash of each GPU-copied mip level at copy time (detects later CPU overwrites vs untouched pool memory)
     uint64_t lin_stamp; const void *lin_span; const uint8_t *lin_mem; size_t lin_len;   // lin_copy: the storage watched since the GPU wrote it
     uint64_t lin_gen;               // linear textures: the upload command buffer (g_up_gen) that last copied it from its pool (vk_tex: lin_copy)
     uint64_t depth_sub;   // the submission (gfx_vk_exec.c g_set_epoch) whose passes last used it as their depth attachment
@@ -155,6 +165,7 @@ struct vkimg {
     uint64_t wseq, rseen, wframe;     // attachment sequence, latest reported overlap, and present of the attachment lookup
 };
 vkimg_t *vk_tex(const tex_t *t);                                 // the image of a texture object (created, uploaded or refreshed as needed)
+void vk_tex_mark_gpu_level(vkimg_t *im, const tex_t *t, uint32_t lv);   // record a GPU-copied mip level so later CPU uploads of other mips preserve it
 void vk_lrz_forget(vkimg_t *im);                                 // an image is being dropped: the pass code forgets it (gfx_vk_exec.c)
 int vk_window_bottom_up(void);                                   // the game draws in lower-left origin mode: its window image is stored bottom-up (gfx_vk_exec.c)
 VkImageView vk_tex_view(const tex_t *t, const view_t *v, int dim, int arrayed, int as_attachment, vkimg_t **img_out);   // a view for sampling / storage / rendering

@@ -96,6 +96,26 @@ static void capacity_counts_releases_until_reclaimed(void *key) {
     assert(h_au_Released(key) == NULL);
 }
 
+static void multi_release_resignals_event(void *key, dispatch_semaphore_t event) {
+    aout *a = ao(key);
+    int16_t samples[] = {1, 2};
+    gbuf first = {samples, sizeof samples, sizeof samples};
+    gbuf second = {samples, sizeof samples, sizeof samples};
+    assert(h_au_Append(key, &first) && h_au_Append(key, &second));
+    atomic_store(&a->state, STATE_STARTED);
+    int16_t played[4];
+    pull(a, (uint8_t *)played, sizeof played);
+    // Drain whatever coalesced signal(s) the notify thread posted for the two releases.
+    assert(wait_release(event, 1000));
+    while (wait_release(event, 20)) {}
+    // Claiming only the first buffer (UE4 single-pop loop) must re-signal the event for the second.
+    assert(h_au_Released(key) == &first);
+    assert(wait_release(event, 100));
+    assert(h_au_Released(key) == &second);
+    assert(!wait_release(event, 50));
+    assert(h_au_Released(key) == NULL);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     assert(setenv("DM_AUDIO", "0", 1) == 0);
@@ -108,6 +128,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "event")) stop_wakes_guest(&key, event, 1);
     else if (!strcmp(argv[1], "empty")) stop_wakes_guest(&key, event, 0);
     else if (!strcmp(argv[1], "capacity")) capacity_counts_releases_until_reclaimed(&key);
+    else if (!strcmp(argv[1], "multi")) multi_release_resignals_event(&key, event);
     else if (!strcmp(argv[1], "backend")) {
         // Let the real silent sink observe backend state during repeated lifecycle changes.
         for (int i = 0; i < 20; i++) {
