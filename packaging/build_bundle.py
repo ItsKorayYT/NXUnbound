@@ -299,6 +299,8 @@ def main(argv=None):
     subprocess.run(pyi_cmd, cwd=ROOT, check=True)
     live_https = args.check_live_https or os.environ.get('NXUNBOUND_CHECK_LIVE_HTTPS') == '1'
     package_frozen(ver, commit, tree, src_archive, args.from_worktree, live_https=live_https, third_party_tag=args.third_party_source_tag)
+    if not args.no_clean:
+        shutil.rmtree(WORK, ignore_errors=True)
 
 
 def package_frozen(ver, commit, tree, src_archive, from_worktree, live_https=False, *, third_party_tag=THIRD_PARTY_SOURCE_TAG):

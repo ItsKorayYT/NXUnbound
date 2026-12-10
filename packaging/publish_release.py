@@ -9,6 +9,7 @@ sizes on GitHub, and publishes the release only once every asset is confirmed in
 import argparse
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -54,6 +55,8 @@ def main(argv=None):
     ap.add_argument('--notes-file', type=Path, required=True)
     ap.add_argument('--latest', action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument('--draft', action='store_true', help='Leave release as draft after uploading all assets')
+    ap.add_argument('--clean-stage', action=argparse.BooleanOptionalAction, default=True,
+                    help='Remove stage_dir after verified non-draft publish to prevent release folder buildup (use --no-clean-stage to keep)')
     ap.add_argument('--retries', type=int, default=5)
     args = ap.parse_args(argv)
 
@@ -118,6 +121,9 @@ def main(argv=None):
             check=True,
         )
         print(f'PUBLISHED: https://github.com/{args.repo}/releases/tag/{args.tag}', flush=True)
+        if args.clean_stage:
+            shutil.rmtree(stage)
+            print(f'CLEANED stage directory: {stage}', flush=True)
 
 
 if __name__ == '__main__':

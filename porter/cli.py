@@ -64,6 +64,8 @@ def _parser():
                     help='output format: nxpack (single .nxpack for ADB-free NXUnbound Installer, >4 GB), '
                          'standalone (single self-contained .apk with first-launch setup, up to ~1.77 GB), '
                          'or standard (separate .apk + -data folder, default)')
+    po.add_argument('--clean-build', action='store_true',
+                    help='remove the intermediate <title ID>_build/ work folder after a successful port to save disk space')
     po.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
     po.add_argument('--progress', default='auto', choices=('auto', 'bar', 'lines', 'json', 'off'), help='json: one JSON event per line, for the GUI')
     ins = sub.add_parser('install', help='install a port made earlier'); ins.add_argument('data', help='the data pack folder (<App>-data)'); ins.add_argument('--apk', help='the APK (default: <App>.apk beside the pack)')

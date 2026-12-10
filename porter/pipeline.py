@@ -82,6 +82,7 @@ class Options:
     fps_pin: int = 0                   # optional governor pin in env.txt (DM_FPS_PIN): 0 (adaptive) | 30 | 40 | 60
     super_res: str = 'auto'            # optional SGSR 1.0 upscaling in settings.txt: auto | on | off
     package_format: str = 'standard'   # output packaging mode: nxpack | standalone | standard
+    clean_build: bool = False          # delete <title ID>_build/ after a successful port to save disk space
     jobs: int = field(default_factory=lambda: os.cpu_count() or 8)
 
     @classmethod
@@ -319,19 +320,27 @@ class Port:
         self.shaders()
         self.host()
         if o.package_format == 'standalone':
-            self.data(out_dir=self.aw / 'standalone_data')
+            standalone_stage = self.aw / 'standalone_data'
+            self.data(out_dir=standalone_stage)
             self.apk(standalone=True)
+            nsp.rmtree(standalone_stage)
             if o.install:
                 self.install_standalone()
         elif o.package_format == 'nxpack':
-            self.apk(out_path=self.aw / f'{app_stem(self.g, self.app_name)}.apk')
-            self.data(out_dir=self.aw / f'{app_stem(self.g, self.app_name)}-data')
+            nxpack_apk = self.aw / f'{app_stem(self.g, self.app_name)}.apk'
+            nxpack_data = self.aw / f'{app_stem(self.g, self.app_name)}-data'
+            self.apk(out_path=nxpack_apk)
+            self.data(out_dir=nxpack_data)
             self.package_nxpack()
+            nsp.rmtree(nxpack_data)
+            nsp.rmtree(nxpack_apk)
         else:
             self.apk()
             self.data()
             if o.install: self.install()
         nsp.rmtree(self.work / 'tmp')
+        if o.clean_build:
+            nsp.rmtree(self.work)
         self.result.update(title_id=self.g.id, name=self.app_name, package=self.package, version=self.pkg_ver, display=self.display, language=self.lang,
                            status=self.ap.status, derived=bool(self.derived), installed=bool(o.install), package_format=o.package_format)
         if o.package_format == 'nxpack':
