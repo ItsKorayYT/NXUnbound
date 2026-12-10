@@ -3,7 +3,7 @@ import math
 import struct
 
 from spv_builder import Module, instruction
-from spv_module import decode, opcode, string_operand
+from spv_module import decode, opcode, string_operand, unpack_words
 
 
 def numeric_constants(module):
@@ -54,11 +54,25 @@ def emit_numeric_op(module, body, numbers, inst):
 
 
 def lower(data):
-    _, code = decode(data)
-    glsl = {i[1] for i in code if opcode(i) == 11 and string_operand(i[2:]) == 'GLSL.std.450'}
-    affected = {i[2] for i in code if opcode(i) == 12 and i[3] in glsl and i[4] in (37, 40, 43)}
+    words = unpack_words(data)
+    glsl = set()
+    affected = set()
+    at = 5
+    n = len(words)
+    while at < n:
+        w = words[at]
+        count = w >> 16
+        if not count or at + count > n:
+            raise ValueError(f'invalid SPIR-V instruction at word {at}')
+        op = w & 0xffff
+        if op == 11 and string_operand(words[at + 2:at + count]) == 'GLSL.std.450':
+            glsl.add(words[at + 1])
+        elif op == 12 and count >= 5 and words[at + 3] in glsl and words[at + 4] in (37, 40, 43):
+            affected.add(words[at + 2])
+        at += count
     if not affected:
         return data
+    _, code = decode(data)
 
     module = Module(data)
     numbers = numeric_constants(module)

@@ -126,7 +126,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                         node = nextNode;
                     }
 
-                    if (BranchElimination.RunPass(block))
+                    if (BranchElimination.RunPass(blocks, block))
                     {
                         RemoveNode(block, block.Operations.Last);
 

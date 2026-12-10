@@ -19,6 +19,8 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
 
 static class SwshXlate
 {
@@ -183,8 +185,15 @@ static class SwshXlate
             return 0;
         }
         var jobs = JsonNode.Parse(File.ReadAllText(args[0])).AsArray(); string outDir = args[1]; Directory.CreateDirectory(outDir);
+        int maxDeg = 1;
+        for (int i = 2; i + 1 < args.Length; i++)
+            if (args[i] == "--jobs" && int.TryParse(args[i + 1], out int parsed) && parsed > 0) maxDeg = parsed;
+        var jobList = new List<JsonObject>(jobs.Count);
+        foreach (JsonObject job in jobs) jobList.Add(job);
         int ok = 0, bad = 0;
-        foreach (JsonObject job in jobs)
+        bool printStack = Environment.GetEnvironmentVariable("DMSH_STACK") != null;
+        object errLock = new();
+        void ProcessJob(JsonObject job)
         {
             string key = (string)job["key"];
             try
@@ -216,23 +225,93 @@ static class SwshXlate
                     File.WriteAllBytes(Path.Combine(outDir, key + ".reader.spv"), reader.GenerateVertexPassthroughForCompute().BinaryCode);
                 }
                 File.WriteAllBytes(Path.Combine(outDir, key + ".spv"), VertexCounterLowering.Apply(code, (string)job["stage"], p.BinaryCode, acc.Notes));
-                var res = new JsonObject
+                using (var fs = new FileStream(Path.Combine(outDir, key + ".res.json"), FileMode.Create, FileAccess.Write, FileShare.None, 4096))
+                using (var jw = new Utf8JsonWriter(fs))
                 {
-                    ["key"] = key, ["stage"] = (string)job["stage"], ["notes"] = new JsonArray(acc.Notes.ConvertAll(n => (JsonNode)n).ToArray()),
-                    ["cbufs"] = new JsonArray(), ["sbufs"] = new JsonArray(), ["textures"] = new JsonArray(), ["images"] = new JsonArray(),
-                    ["geometry_stride"] = geometry ? ctx.GetResourceReservations().OutputSizePerInvocation : 0,
-                    ["uses_frag_coord"] = p.Info.UsesFragCoord, ["frag_out_map"] = p.Info.FragmentOutputMap,
-                };
-                foreach (var b in p.Info.CBuffers) res["cbufs"].AsArray().Add(new JsonObject { ["binding"] = b.Binding, ["slot"] = b.Slot });
-                foreach (var b in p.Info.SBuffers) res["sbufs"].AsArray().Add(new JsonObject { ["binding"] = b.Binding, ["slot"] = b.Slot, ["cb_slot"] = b.SbCbSlot, ["cb_offset"] = b.SbCbOffset, ["flags"] = (int)b.Flags });
-                foreach (var (list, name) in new[] { (p.Info.Textures, "textures"), (p.Info.Images, "images") })
-                    foreach (var t in list) res[name].AsArray().Add(new JsonObject { ["binding"] = t.Binding, ["type"] = (int)t.Type, ["format"] = t.Format.ToString(), ["cbuf_slot"] = t.CbufSlot, ["handle"] = t.HandleIndex, ["array"] = t.ArrayLength, ["separate"] = t.Separate, ["flags"] = (int)t.Flags });
-                if (acc.Fetch1D.Count > 0) { var f1 = new JsonArray(); foreach (int h in acc.Fetch1D) f1.Add(h); res["fetch1d"] = f1; }
-                File.WriteAllText(Path.Combine(outDir, key + ".res.json"), res.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-                ok++;
+                    jw.WriteStartObject();
+                    jw.WriteString("key", key);
+                    jw.WriteString("stage", (string)job["stage"]);
+                    jw.WriteStartArray("notes");
+                    foreach (var n in acc.Notes) jw.WriteStringValue(n);
+                    jw.WriteEndArray();
+                    jw.WriteStartArray("cbufs");
+                    foreach (var b in p.Info.CBuffers)
+                    {
+                        jw.WriteStartObject();
+                        jw.WriteNumber("binding", b.Binding);
+                        jw.WriteNumber("slot", b.Slot);
+                        jw.WriteEndObject();
+                    }
+                    jw.WriteEndArray();
+                    jw.WriteStartArray("sbufs");
+                    foreach (var b in p.Info.SBuffers)
+                    {
+                        jw.WriteStartObject();
+                        jw.WriteNumber("binding", b.Binding);
+                        jw.WriteNumber("slot", b.Slot);
+                        jw.WriteNumber("cb_slot", b.SbCbSlot);
+                        jw.WriteNumber("cb_offset", b.SbCbOffset);
+                        jw.WriteNumber("flags", (int)b.Flags);
+                        jw.WriteEndObject();
+                    }
+                    jw.WriteEndArray();
+                    jw.WriteStartArray("textures");
+                    foreach (var t in p.Info.Textures)
+                    {
+                        jw.WriteStartObject();
+                        jw.WriteNumber("binding", t.Binding);
+                        jw.WriteNumber("type", (int)t.Type);
+                        jw.WriteString("format", t.Format.ToString());
+                        jw.WriteNumber("cbuf_slot", t.CbufSlot);
+                        jw.WriteNumber("handle", t.HandleIndex);
+                        jw.WriteNumber("array", t.ArrayLength);
+                        jw.WriteBoolean("separate", t.Separate);
+                        jw.WriteNumber("flags", (int)t.Flags);
+                        jw.WriteEndObject();
+                    }
+                    jw.WriteEndArray();
+                    jw.WriteStartArray("images");
+                    foreach (var t in p.Info.Images)
+                    {
+                        jw.WriteStartObject();
+                        jw.WriteNumber("binding", t.Binding);
+                        jw.WriteNumber("type", (int)t.Type);
+                        jw.WriteString("format", t.Format.ToString());
+                        jw.WriteNumber("cbuf_slot", t.CbufSlot);
+                        jw.WriteNumber("handle", t.HandleIndex);
+                        jw.WriteNumber("array", t.ArrayLength);
+                        jw.WriteBoolean("separate", t.Separate);
+                        jw.WriteNumber("flags", (int)t.Flags);
+                        jw.WriteEndObject();
+                    }
+                    jw.WriteEndArray();
+                    jw.WriteNumber("geometry_stride", geometry ? ctx.GetResourceReservations().OutputSizePerInvocation : 0);
+                    jw.WriteBoolean("uses_frag_coord", p.Info.UsesFragCoord);
+                    jw.WriteNumber("frag_out_map", p.Info.FragmentOutputMap);
+                    if (acc.Fetch1D.Count > 0)
+                    {
+                        jw.WriteStartArray("fetch1d");
+                        foreach (int h in acc.Fetch1D) jw.WriteNumberValue(h);
+                        jw.WriteEndArray();
+                    }
+                    jw.WriteEndObject();
+                }
+                Interlocked.Increment(ref ok);
             }
-            catch (Exception e) { bad++; Console.Error.WriteLine($"[RED] {key}: {e.GetType().Name}: {e.Message.Split('\n')[0]}"); if (Environment.GetEnvironmentVariable("DMSH_STACK") != null) Console.Error.WriteLine(e.StackTrace); }
+            catch (Exception e)
+            {
+                Interlocked.Increment(ref bad);
+                lock (errLock)
+                {
+                    Console.Error.WriteLine($"[RED] {key}: {e.GetType().Name}: {e.Message.Split('\n')[0]}");
+                    if (printStack) Console.Error.WriteLine(e.StackTrace);
+                }
+            }
         }
+        if (maxDeg > 1 && jobList.Count > 1)
+            Parallel.ForEach(jobList, new ParallelOptions { MaxDegreeOfParallelism = maxDeg }, ProcessJob);
+        else
+            foreach (var job in jobList) ProcessJob(job);
         Console.WriteLine($"translated: {ok} ok, {bad} failed");
         return bad == 0 ? 0 : 1;
     }

@@ -8,15 +8,30 @@ Only the Android exporter applies this pass; the shared Apple chain is intact.
 import struct
 
 from spv_builder import Module, instruction
-from spv_module import decode, opcode, string_operand
+from spv_module import decode, opcode, string_operand, unpack_words
 
 
 def lower(data):
-    _, code = decode(data)
-    glsl = {x[1] for x in code if opcode(x) == 11 and string_operand(x[2:]) == 'GLSL.std.450'}
-    packs = [x for x in code if opcode(x) == 12 and x[3] in glsl and x[4] == 58]
-    if not packs:
+    words = unpack_words(data)
+    glsl = set()
+    has_pack = False
+    at = 5
+    n = len(words)
+    while at < n:
+        w = words[at]
+        count = w >> 16
+        if not count or at + count > n:
+            raise ValueError(f'invalid SPIR-V instruction at word {at}')
+        op = w & 0xffff
+        if op == 11 and string_operand(words[at + 2:at + count]) == 'GLSL.std.450':
+            glsl.add(words[at + 1])
+        elif op == 12 and count >= 5 and words[at + 3] in glsl and words[at + 4] == 58:
+            has_pack = True
+        at += count
+    if not has_pack:
         return data
+    _, code = decode(data)
+    packs = [x for x in code if opcode(x) == 12 and x[3] in glsl and x[4] == 58]
     m = Module(data)
     fp32 = m.ty(22, 32); pair = m.ty(23, fp32, 2)
     fn = m.ident(); signature = m.ty(33, m.uint, pair)

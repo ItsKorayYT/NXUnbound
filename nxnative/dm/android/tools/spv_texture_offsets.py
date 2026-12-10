@@ -10,17 +10,32 @@ import itertools
 import struct
 
 from spv_builder import Module, instruction
-from spv_module import decode, opcode
+from spv_module import decode, opcode, unpack_words
 from spv_module import pointer_operands
 
 
 def lower(data):
     """Lower only proven Maxwell-style offsets; reject unknown ranges."""
+    words = unpack_words(data)
+    has_offset = False
+    at = 5
+    n = len(words)
+    while at < n:
+        w = words[at]
+        count = w >> 16
+        if not count or at + count > n:
+            raise ValueError(f'invalid SPIR-V instruction at word {at}')
+        op = w & 0xffff
+        if 87 <= op <= 94:
+            mask = 6 if op in (89, 90, 93, 94) else 5
+            if count > mask and (words[at + mask] & 0x10):
+                has_offset = True
+        at += count
+    if not has_offset:
+        return data
     _, code = decode(data)
     samples = [(x, 6 if opcode(x) in (89, 90, 93, 94) else 5) for x in code if 87 <= opcode(x) <= 94]
     samples = [(x, mask) for x, mask in samples if len(x) > mask and x[mask] & 0x10]
-    if not samples:
-        return data
     m = Module(data)
     # Typed result instructions start with ResultType, ResultId. OpUndef and
     # OpExtInst precede the type/constant section in the opcode enumeration;

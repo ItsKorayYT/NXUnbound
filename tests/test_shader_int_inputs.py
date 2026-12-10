@@ -153,4 +153,27 @@ class IntInputs(unittest.TestCase):
                 self.assertEqual(self.int_inputs(shader(body=body)), {})
 
 
+    def test_forwarded_through_function_local_is_detected(self):
+        # UE4 skinning shaders load an attribute component, store it into a Function-scope
+        # local variable, reload it, and OpBitcast it to an integer bone index.
+        P_FN_F = 40
+        g = [inst(32, P_FN_F, 7, FLOAT)]
+        b = [
+            inst(59, P_FN_F, R, 7),                     # OpVariable Function float*
+            inst(65, P_IN_F, R + 1, IN1, ZERO),         # OpAccessChain into IN1
+            inst(61, FLOAT, R + 2, R + 1),              # OpLoad IN1[0]
+            inst(62, R, R + 2),                         # OpStore local, load
+            inst(61, FLOAT, R + 3, R),                  # OpLoad local
+            inst(124, INT, R + 4, R + 3),               # OpBitcast sint
+        ]
+        self.assertEqual(self.int_inputs(shader(g, b)), {'0': 'uint', '1': 'sint'})
+        # A float arithmetic use of the reloaded local keeps input 1 float.
+        b_float = b + [inst(129, FLOAT, R + 5, R + 3, R + 3)]
+        self.assertEqual(self.int_inputs(shader(g, b_float)), {'0': 'uint'})
+        # A literal (e.g. OpConstant value or OpMemberDecorate offset) equal to the local's
+        # SPIR-V id must not mark the local as escaped.
+        g_lit = g + [inst(43, UINT, R + 6, R), inst(72, V4F, 0, 35, R)]
+        self.assertEqual(self.int_inputs(shader(g_lit, b)), {'0': 'uint', '1': 'sint'})
+
+
 if __name__ == '__main__': unittest.main()

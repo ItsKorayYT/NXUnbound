@@ -8,7 +8,7 @@
 #   compresses 3.5-3.6x at zstd level 3 on its own, so the host can still decompress one shader at a time. A module that does not get smaller is stored as it is.
 #   dmsv.py info <bundle>                              its version, shaders, SPIR-V stored and decompressed
 #   dmsv.py pack <bundle> <out> [--level N] [--jobs N]  the same shaders in the other form (--level 0: version 1, uncompressed), every module read back and compared
-import argparse, concurrent.futures as cf, contextlib, mmap, os, stat, struct, sys, tempfile
+import argparse, collections, concurrent.futures as cf, contextlib, mmap, os, stat, struct, sys, tempfile
 
 MAGIC, HDR, ENT = b'DMSV', struct.Struct('<4sII'), struct.Struct('<QIIIIII')
 # zstd level 3, zstd's own default (1 does as well on this SPIR-V, within 1%). Each module on its own, the whole SPIR-V of three bundles (Mac M4 Pro; MB/s: one thread's CPU time):
@@ -19,7 +19,7 @@ MAGIC, HDR, ENT = b'DMSV', struct.Struct('<4sII'), struct.Struct('<QIIIIII')
 #   MB/s        88     68     18     11     2.1    1.3
 # Level 3 adds about 2 s to the port of the largest bundle (Z-A, 12 threads); level 19 takes another 25% off for 0.5-2 minutes more, where the whole shader stage takes
 # 20-60 s. Decompressing costs the same at every level (the host's reader: 1.1-1.2 GB/s on the Mac at 1, 3 and 19). shader_vk.py --zstd and `dmsv.py pack --level` take another level
-LEVEL = 3
+LEVEL = 1
 
 
 def zstd_mod():   # compression.zstd from Python 3.14, its backport before (pip install backports.zstd), the same API; None without either
@@ -64,10 +64,26 @@ def write(path, entries, level=LEVEL, jobs=None, progress=None):
             return
         # Silver Pines' 66k-shader export was reported killed during compression:
         # eager map submitted every module and kept all compressed results too.
-        # Batch explicitly for Python versions before Executor.map(buffersize=).
+        # Keep a small bounded FIFO window so worker threads stay saturated without
+        # accumulating completed payloads in memory.
+        limit = workers * 2
         with cf.ThreadPoolExecutor(workers) as ex:
-            for start in range(0, len(entries), workers):
-                yield from ex.map(pack, (e[2] for e in entries[start:start + workers]))
+            it = iter(entries)
+            pending = collections.deque()
+            try:
+                for _ in range(limit):
+                    e = next(it, None)
+                    if e is None: break
+                    pending.append(ex.submit(pack, e[2]))
+                while pending:
+                    res = pending.popleft().result()
+                    nxt = next(it, None)
+                    if nxt is not None:
+                        pending.append(ex.submit(pack, nxt[2]))
+                    yield res
+            finally:
+                for fut in pending:
+                    fut.cancel()
     ver, off, table = 2 if z else 1, HDR.size + ENT.size * len(entries), []
     raw = stored = 0
     # Same filesystem for atomic rename; a unique directory also isolates concurrent
@@ -86,9 +102,20 @@ def write(path, entries, level=LEVEL, jobs=None, progress=None):
         with Bundle(tmp) as check:
             if check.version != ver or len(check.entries) != len(entries):
                 raise ValueError('shader bundle header did not read back correctly; previous bundle retained')
-            for expected, actual in zip(entries, check.entries):
-                if actual[:2] != expected[:2] or check.spv(actual) != spv_bytes(expected[2]) or check.refl(actual) != expected[3]:
-                    raise ValueError(f'shader {expected[0]:016x} did not read back correctly; previous bundle retained')
+            if ver == 2: check.z = z
+            def verify_slice(lo, hi):
+                for idx in range(lo, hi):
+                    expected, actual = entries[idx], check.entries[idx]
+                    if actual[:2] != expected[:2] or check.spv(actual) != spv_bytes(expected[2]) or check.refl(actual) != expected[3]:
+                        raise ValueError(f'shader {expected[0]:016x} did not read back correctly; previous bundle retained')
+            n_entries = len(entries)
+            if workers > 1 and n_entries >= 32:
+                step = (n_entries + workers - 1) // workers
+                with cf.ThreadPoolExecutor(workers) as ex:
+                    futs = [ex.submit(verify_slice, lo, min(lo + step, n_entries)) for lo in range(0, n_entries, step)]
+                    for fut in futs: fut.result()
+            else:
+                verify_slice(0, n_entries)
         # Close the verifier's mapping before replace, including on Windows.
         try: mode = stat.S_IMODE(os.stat(path).st_mode)
         except FileNotFoundError: pass

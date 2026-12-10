@@ -14,25 +14,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent.parent / 'gfx/tools'
 sys.path[:0] = [str(TOOLS), str(HERE)]
-import dmsh_facts, dmsh_chain, dmsv, shader_products, spv_half, spv_precise, spv_texture_offsets   # noqa: E402  (DM_GAME picks the profile)
+import dmsv, shader_products, spv_half, spv_precise, spv_texture_offsets   # noqa: E402
 from forkpool import fork_map   # noqa: E402  (the pool without /dev/shm's semaphores, as on Android)
-from shader_split import glslc_stage   # the package reader also recognizes headerless compute code
 
-ap = argparse.ArgumentParser()
-ap.add_argument('pkg'); ap.add_argument('out')
-ap.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
-ap.add_argument('--keys', default='')
-ap.add_argument('--dotnet', default=os.environ.get('DOTNET', 'dotnet'))
-ap.add_argument('--report', help='write the expected and omitted shader inventory as JSON')
-ap.add_argument('--capture', help='a folder of shaders captured at run time on the device (<key>.bin)')
-ap.add_argument('--zstd', type=int, default=dmsv.LEVEL, help=f'zstd level of the SPIR-V in the bundle (default {dmsv.LEVEL}); 0: version 1, uncompressed')
-ap.add_argument('--xlate', help="the translator (dmsh_xlate.dll) to run (default: the iOS chain's dm/gfx/tools/dmsh_xlate_bin; the porter builds one from the in-repo source)")
-a = ap.parse_args()
-
-GAME = dmsh_chain.load_game()
-FACTS = dmsh_facts.load()
-MAP = str(GAME.table('shader_map.tsv'))
-XLATE_DLL = a.xlate or str(TOOLS / 'dmsh_xlate_bin/dmsh_xlate.dll')
+a = None
+GAME = None
+FACTS = {}
+MAP = ''
+XLATE_DLL = ''
 STAGES = {'vs': 0, 'ps': 1, 'gs': 2, 'hs': 3, 'ds': 4, 'cs': 5}   # NVN stage numbers
 # Storage buffers are bound from a 256-byte boundary below their address (gfx_vk_exec.c SB_ALIGN, the same number): Vulkan's largest minStorageBufferOffsetAlignment, so a multiple of
 # every device's; the translator offsets every storage access by the address's distance from that boundary (Program.cs QueryHostStorageBufferOffsetAlignment)
@@ -40,7 +29,7 @@ SB_ALIGN = 256
 # Maxwell's warps are 32 lanes; Adreno runs 64 or 128 (a wave's size is the driver's choice per pipeline). Translated for a group above 32 (Program.cs QueryHostSubgroupSize),
 # the translator emulates 32-lane warps inside it: lane id & 31, the ballot word of the lane's own 32, shuffles inside its 32, votes by ballot. Its 128 path picks the word by
 # lane id >> 5, so it holds for 64 too. At 32 the warp code read only the first 32 lanes' ballot (Tears of the Kingdom: 32 shaders vote, ballot or shuffle)
-SUBGROUP = int(GAME.get("android_subgroup_size", "128"))
+SUBGROUP = 128
 # Adreno rounds a gather coordinate that sits on a texel edge the other way from Maxwell, so a gather can pick the wrong 2x2 texels. Eden moves gather coordinates
 # 1/512 texel on Qualcomm and Turnip (#4565, TotK's large dark squares); Ryujinx's TexturePass does the same with 8 bits (Program.cs QueryHostGatherBiasPrecision).
 # Tears of the Kingdom on the Adreno 830 drew dark boxes of whole 16x16 tiles in its tiled lighting (607 shaders gather, 38 of them compute): in 2 of 12 camera
@@ -136,20 +125,28 @@ SC_UNIFORM_CONSTANT, SC_UNIFORM, SC_STORAGE_BUFFER = 0, 2, 12
 def spirv_bindings(spv):
     w = struct.unpack(f'<{len(spv) // 4}I', spv)
     names, deco, types, consts, vars_ = {}, collections.defaultdict(dict), {}, {}, []
+    local = None
+    scalars = {}   # type id → ('f' | 'i' | 'u')
     i = 5
-    while i < len(w):
-        n, op = w[i] >> 16, w[i] & 0xffff; ins = w[i:i + n]
-        if op == OP_NAME: names[ins[1]] = bytes(struct.pack(f'<{n - 2}I', *ins[2:])).split(b'\0')[0].decode()
-        elif op == OP_DECORATE: deco[ins[1]][ins[2]] = ins[3] if n > 3 else 1
-        elif op in (OP_TYPE_POINTER,): types[ins[1]] = ('ptr', ins[2], ins[3])
-        elif op == OP_TYPE_ARRAY: types[ins[1]] = ('array', ins[2], ins[3])
-        elif op == OP_TYPE_RUNTIME_ARRAY: types[ins[1]] = ('rarray', ins[2])
-        elif op == OP_TYPE_IMAGE: types[ins[1]] = ('image', ins[3], ins[7], ins[5], ins[6], ins[8])   # dim, sampled (1 sampled, 2 storage), arrayed, multisampled, image format
-        elif op == OP_TYPE_SAMPLED_IMAGE: types[ins[1]] = ('sampled', ins[2])
-        elif op == OP_TYPE_SAMPLER: types[ins[1]] = ('sampler',)
-        elif op == OP_TYPE_STRUCT: types[ins[1]] = ('struct',)
-        elif op == OP_CONSTANT and n == 4: consts[ins[2]] = ins[3]
-        elif op == OP_VARIABLE: vars_.append((ins[2], ins[1], ins[3]))   # id, pointer type, storage class
+    nw = len(w)
+    while i < nw:
+        head = w[i]
+        n, op = head >> 16, head & 0xffff
+        if op == OP_NAME: names[w[i + 1]] = struct.pack(f'<{n - 2}I', *w[i + 2:i + n]).split(b'\0', 1)[0].decode()
+        elif op == OP_DECORATE: deco[w[i + 1]][w[i + 2]] = w[i + 3] if n > 3 else 1
+        elif op == OP_EXECUTION_MODE and w[i + 2] == 17: local = list(w[i + 3:i + 6])   # LocalSize
+        elif op == 21: scalars[w[i + 1]] = 'i' if w[i + 3] else 'u'                     # OpTypeInt width signedness
+        elif op == 22: scalars[w[i + 1]] = 'f'                                          # OpTypeFloat
+        elif op == 23: scalars[w[i + 1]] = scalars.get(w[i + 2], 'f')                   # OpTypeVector: its component's kind
+        elif op == OP_TYPE_POINTER: types[w[i + 1]] = ('ptr', w[i + 2], w[i + 3])
+        elif op == OP_TYPE_ARRAY: types[w[i + 1]] = ('array', w[i + 2], w[i + 3])
+        elif op == OP_TYPE_RUNTIME_ARRAY: types[w[i + 1]] = ('rarray', w[i + 2])
+        elif op == OP_TYPE_IMAGE: types[w[i + 1]] = ('image', w[i + 3], w[i + 7], w[i + 5], w[i + 6], w[i + 8])   # dim, sampled (1 sampled, 2 storage), arrayed, multisampled, image format
+        elif op == OP_TYPE_SAMPLED_IMAGE: types[w[i + 1]] = ('sampled', w[i + 2])
+        elif op == OP_TYPE_SAMPLER: types[w[i + 1]] = ('sampler',)
+        elif op == OP_TYPE_STRUCT: types[w[i + 1]] = ('struct',)
+        elif op == OP_CONSTANT and n == 4: consts[w[i + 2]] = w[i + 3]
+        elif op == OP_VARIABLE: vars_.append((w[i + 2], w[i + 1], w[i + 3]))   # id, pointer type, storage class
         i += n
     out = []
     for vid, pt, sc in vars_:
@@ -168,16 +165,6 @@ def spirv_bindings(spv):
         img = t if t and t[0] == 'image' else types.get(t[1]) if t and t[0] == 'sampled' else None
         out.append({'name': names.get(vid, ''), 'set': d.get(DEC_SET, 0), 'binding': d[DEC_BINDING], 'type': dt, 'count': count,
                     'dim': img[1] if img else None, 'arrayed': img[3] if img else 0, 'ms': img[4] if img else 0, 'fmt': img[5] if img else 0})
-    local = None
-    i = 5
-    scalars = {}   # type id → ('f' | 'i' | 'u')
-    while i < len(w):
-        n, op = w[i] >> 16, w[i] & 0xffff
-        if op == OP_EXECUTION_MODE and w[i + 2] == 17: local = list(w[i + 3:i + 6])   # LocalSize
-        elif op == 21: scalars[w[i + 1]] = 'i' if w[i + 3] else 'u'                  # OpTypeInt width signedness
-        elif op == 22: scalars[w[i + 1]] = 'f'                                        # OpTypeFloat
-        elif op == 23: scalars[w[i + 1]] = scalars.get(w[i + 2], 'f')                 # OpTypeVector: its component's kind
-        i += n
     # the stage's interface: Input (1) / Output (3) variables with a Location → masks of all, signed integer and unsigned integer locations
     io = {1: [0, 0, 0], 3: [0, 0, 0]}
     for vid, pt, sc in vars_:
@@ -200,7 +187,9 @@ SSBO = {'vs': 0x110, 'gs': 0x410, 'cs': 0x310, 'ps': 0x510}
 def classify(stage, b, res):
     nm = b['name']; e = dict(b)
     # Dynamic pool arrays use driver c2 slot indices (as the Metal backend).
-    if GAME.get('android_dynamic_slots', 'off') == 'on' and b['type'] in ('image', 'sampler', 'tbuf') and b['count'] == 32 and re.fullmatch(r'[a-z]+_[ts]\w*_cb0_40000000', nm):
+    dyn = globals().get('_DYNAMIC_SLOTS')
+    if dyn is None: dyn = GAME is not None and GAME.get('android_dynamic_slots', 'off') == 'on'
+    if dyn and b['type'] in ('image', 'sampler', 'tbuf') and b['count'] == 32 and re.fullmatch(r'[a-z]+_[ts]\w*_cb0_40000000', nm):
         e.update(kind='texd' if b['type'] in ('image', 'tbuf') else 'sampd'); return e
     m = re.fullmatch(r'[a-z]+_c(\d+)', nm)
     if m:
@@ -355,12 +344,14 @@ SPIRV_LITERALS = {
 
 def int_inputs(spv):
     """A vertex shader's inputs that it uses only as integers → {location: 'sint' / 'uint'} (dmsh_build.py int_inputs, the Mac chain's, from SPIR-V instead of MSL): every load of the input
-    (whole, or one component through an access chain) is used only by OpBitcast. Maxwell does no type conversion reading vertex attribute registers: an integer format's bit pattern
-    reaches the register and the shader bit-casts it. The answer table has no attribute types, so the translator declared every input float, the pipeline fed the integer format
-    into a float input (undefined in Vulkan) before the bit casts: Dark Souls Remastered's scene vertex shaders read their RGBA16I attribute (loc 5) only through bit casts.
+    (whole, one component through an access chain, or forwarded through an unescaped function-local variable) is used only by OpBitcast. Maxwell does no type conversion reading vertex attribute
+    registers: an integer format's bit pattern reaches the register and the shader bit-casts it. The answer table has no attribute types, so the translator declared every input float, the pipeline
+    fed the integer format into a float input (undefined in Vulkan) before the bit casts: Dark Souls Remastered's scene vertex shaders read their RGBA16I attribute (loc 5) only through bit casts,
+    and Unreal Engine 4's skinning shaders store their RGBA8UI bone indices (loc 3 / loc 14) into function locals before bit-casting them.
     Declared an integer (signed when a cast is to a signed type), the pipeline takes the integer format of the same layout (gfx_vk_exec.c vertex_format)"""
     w = struct.unpack(f'<{len(spv) // 4}I', spv); i = 5; loc, inputs, chain, loads, uses, other = {}, set(), {}, {}, collections.defaultdict(int), set()
     ins, signed, sint = [], {}, set()
+    func_vars, ptr_chain = set(), {}
     while i < len(w):
         n = w[i] >> 16; op = w[i] & 0xffff
         if n == 0: break
@@ -368,13 +359,45 @@ def int_inputs(spv):
     for op, a in ins:
         if op == OP_DECORATE and len(a) > 2 and a[1] == 30: loc[a[0]] = a[2]   # Location
         elif op == OP_VARIABLE and a[2] == 1: inputs.add(a[1])                 # Input storage class
+        elif op == OP_VARIABLE and a[2] == 7: func_vars.add(a[1])              # Function-scope local variable
         elif op == 21: signed[a[0]] = bool(a[2])                               # OpTypeInt width signedness
         elif op == 23 and a[1] in signed: signed[a[0]] = signed[a[1]]          # OpTypeVector of an int
     for op, a in ins:
-        if op == 65 and a[2] in inputs: chain[a[1]] = a[2]                     # OpAccessChain into an input
+        if op == 65:
+            if a[2] in inputs: chain[a[1]] = a[2]                              # OpAccessChain into an input
+            elif a[2] in func_vars or a[2] in ptr_chain: ptr_chain[a[1]] = a[2] if a[2] in func_vars else ptr_chain[a[2]]
     for op, a in ins:
         if op == 61 and (a[2] in inputs or a[2] in chain): loads[a[1]] = a[2] if a[2] in inputs else chain[a[2]]   # OpLoad
+    # Follow unescaped Function-scope locals whose stores all come from a single vertex input
+    ptr_stores = collections.defaultdict(list)
+    escaped = set()
     for op, a in ins:
+        if op == 62:
+            if a[0] in func_vars or a[0] in ptr_chain: ptr_stores[a[0]].append(a[1])
+        elif op not in (61, 65):
+            first, count = SPIRV_LITERALS.get(op, (len(a), 0))
+            ops = a[:first] + (() if count is None else a[first + count:])
+            for x in ops:
+                if x in func_vars or x in ptr_chain: escaped.add(x)
+    forwarded_stores = set()
+    for _ in range(2):
+        added = False
+        good_ptrs = {}
+        for ptr, vals in ptr_stores.items():
+            if ptr in escaped or ptr_chain.get(ptr) in escaped: continue
+            inps = {loads.get(v) for v in vals}
+            if None not in inps and len(inps) == 1:
+                good_ptrs[ptr] = next(iter(inps))
+        if not good_ptrs: break
+        for idx_i, (op, a) in enumerate(ins):
+            if op == 62 and a[0] in good_ptrs and a[1] in loads:
+                forwarded_stores.add(idx_i)
+            elif op == 61 and a[2] in good_ptrs and a[1] not in loads:
+                loads[a[1]] = good_ptrs[a[2]]
+                added = True
+        if not added: break
+    for idx_i, (op, a) in enumerate(ins):
+        if idx_i in forwarded_stores: continue
         if op == 124: ops = a[2:]   # OpBitcast: result type, result, operand
         else:   # the id operands: every word but the instruction's literals (SPIRV_LITERALS; an opcode not there keeps every word)
             first, count = SPIRV_LITERALS.get(op, (len(a), 0))
@@ -388,10 +411,51 @@ def int_inputs(spv):
     return {str(loc[v]): 'sint' if v in sint else 'uint' for v in uses if v not in other and v in loc}
 
 _FINAL_W = None   # a pool child's work folder (shader_products.output reads <w>/<key>.spv)
+_DYNAMIC_SLOTS = None
 
-def _final_init(w):
-    global _FINAL_W
+def _final_init(w, dynamic_slots=None):
+    global _FINAL_W, _DYNAMIC_SLOTS
     _FINAL_W = w
+    _DYNAMIC_SLOTS = dynamic_slots
+
+def _scan_vs_one(k):
+    try:
+        product = shader_products.output(_FINAL_W, k, 0)
+        if product is None: return k, None, None
+        return k, int_inputs(product[0]), None
+    except Exception as e:
+        return k, None, str(e)
+
+def _scan_ps_one(k):
+    try:
+        product = shader_products.output(_FINAL_W, k, 1)
+        if product is None: return k, 0, None
+        return k, spirv_bindings(product[0])[2][1][0], None
+    except Exception as e:
+        return k, 0, str(e)
+
+def _scan_fetch1d_one(item):
+    k, st = item
+    try:
+        product = shader_products.output(_FINAL_W, k, st)
+        if product is None: return k, None, None
+        return k, list(product[1].get('fetch1d', ())), None
+    except Exception as e:
+        return k, None, str(e)
+
+def _pool_map(fn, items, J, w, dynamic_slots=None):
+    if J <= 1 or len(items) < 2:
+        _final_init(w, dynamic_slots)
+        return [fn(it) for it in items]
+    if hasattr(os, 'fork'):
+        _final_init(w, dynamic_slots)
+        return fork_map(fn, items, J)
+    if globals().get('__name__') in ('__main__', 'shader_vk') and len(items) >= 32:
+        chunk = max(1, min(256, len(items) // (J * 4)))
+        with cf.ProcessPoolExecutor(max_workers=J, initializer=_final_init, initargs=(w, dynamic_slots)) as ex:
+            return list(ex.map(fn, items, chunksize=chunk))
+    _final_init(w, dynamic_slots)
+    return [fn(it) for it in items]
 
 def _final_one(item):
     """One shader's end of the build, in a pool child: the parity passes, the reflection and the bundle entry. The bundle
@@ -423,12 +487,20 @@ def _final_one(item):
 
 def final_map(items, J, w):
     """The per-shader end of the build over forked children (forkpool.py: Android has no /dev/shm for a pool's semaphores),
-    or in order where fork does not exist (Windows)"""
-    if J <= 1 or not hasattr(os, 'fork'):
-        _final_init(w)
+    or a spawned process pool on platforms without fork (Windows)."""
+    dyn = GAME.get('android_dynamic_slots', 'off') == 'on' if GAME is not None else False
+    if J <= 1 or len(items) < 2:
+        _final_init(w, dyn)
         return [_final_one(it) for it in items]
-    _final_init(w)
-    return fork_map(_final_one, items, J)
+    if hasattr(os, 'fork'):
+        _final_init(w, dyn)
+        return fork_map(_final_one, items, J)
+    if globals().get('__name__') in ('__main__', 'shader_vk') and len(items) >= 32:
+        chunk = max(1, min(256, len(items) // (J * 4)))
+        with cf.ProcessPoolExecutor(max_workers=J, initializer=_final_init, initargs=(w, dyn)) as ex:
+            return list(ex.map(_final_one, items, chunksize=chunk))
+    _final_init(w, dyn)
+    return [_final_one(it) for it in items]
 
 def main():
     # The progress lines are at most this many seconds apart: a translation of minutes is not a silence, a log of thousands of lines is no help either. The last one of a pass always goes out.
@@ -469,23 +541,30 @@ def main():
     if not keys: raise ValueError('no shaders selected for export')
     if a.report and os.path.abspath(a.report) == os.path.abspath(a.out): raise ValueError('shader report must not overwrite the bundle')
     batch_errors, failures, rs = {}, {}, []
-    def xl(ch):
+    def xl(ch, threads=1):
         result = None
         try:
             jp = os.path.join(w, f'job_{abs(hash(ch[0]))}.json'); Path(jp).write_text(json.dumps([jobs[k] for k in ch]), encoding='utf-8')
-            result = subprocess.run([a.dotnet, XLATE_DLL, jp, w], capture_output=True, text=True, errors='replace')
+            cmd = [a.dotnet, XLATE_DLL, jp, w] + (['--jobs', str(threads)] if threads > 1 else [])
+            result = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
             shader_products.check_batch(result, len(ch))
             return result, None
         except Exception as e:
             return result, str(e)
     def translate(selected, step):
-        """Translate the shaders in batches, one translation process per batch. Each batch that finishes adds to the count and the progress lines say how far the pass has come:
-        a translation of minutes is not a silence. The step is the name of the pass (the porter shows it)"""
-        chunks = [selected[i::a.jobs] for i in range(a.jobs) if selected[i::a.jobs]]
+        """Translate the shaders in batches, one translation process per batch. For large sets with the in-repo
+        translator (--xlate), use fewer .NET processes with internal Parallel.ForEach threads to reduce CLR/JIT
+        overhead and balance heavy shaders dynamically."""
+        if getattr(a, 'xlate', None) and a.jobs >= 4 and len(selected) >= 256:
+            procs = min(4, max(2, a.jobs // 4))
+            threads = max(1, (a.jobs + procs - 1) // procs)
+        else:
+            procs, threads = max(1, a.jobs), 1
+        chunks = [selected[i::procs] for i in range(procs) if selected[i::procs]]
         total, done, t0, last, ends = len(selected), 0, time.time(), 0.0, []
         print(f'progress: {step}: 0/{total} shaders', flush=True)
         with cf.ThreadPoolExecutor(len(chunks)) as ex:
-            futs = {ex.submit(xl, ch): ch for ch in chunks}
+            futs = {ex.submit(xl, ch, threads): ch for ch in chunks}
             # as_completed, not map: a batch that finishes first is counted first, so the count follows the work and not the order of the batches
             for i, fut in enumerate(cf.as_completed(futs), 1):
                 ch = futs[fut]
@@ -505,18 +584,29 @@ def main():
     translate(keys, f'translating {len(keys):,} shaders')
     # second pass (as the Mac chain's dmsh_build.py finish): vertex shaders with inputs used only as integers, translated again with those inputs reported as uint (int_inputs)
     again = []
-    for k in keys:
-        if stages[k] != 'vs' or k in failures: continue
-        try:
-            product = shader_products.output(w, k, STAGES[stages[k]])
-            if product is None: continue
-            extra = {l: t for l, t in int_inputs(product[0]).items() if l not in jobs[k]['attr']}
-            if extra:
-                jobs[k]['attr'].update(extra)
-                # A failed retry must not retain the first pass's incompatible input interface.
-                for suffix in ('.spv', '.res.json'): os.unlink(os.path.join(w, k + suffix))
-                again.append(k)
-        except Exception as e: failures[k] = str(e)
+    vs_keys = [k for k in keys if stages[k] == 'vs' and k not in failures]
+    if vs_keys and '_pool_map' in globals() and a.jobs > 1 and (hasattr(os, 'fork') or (globals().get('__name__') in ('__main__', 'shader_vk') and len(vs_keys) >= 64)):
+        for k, found, err in _pool_map(_scan_vs_one, vs_keys, min(a.jobs, len(vs_keys)), w):
+            if err is not None: failures[k] = err
+            elif found:
+                extra = {l: t for l, t in found.items() if l not in jobs[k]['attr']}
+                if extra:
+                    jobs[k]['attr'].update(extra)
+                    # A failed retry must not retain the first pass's incompatible input interface.
+                    for suffix in ('.spv', '.res.json'): os.unlink(os.path.join(w, k + suffix))
+                    again.append(k)
+    else:
+        for k in vs_keys:
+            try:
+                product = shader_products.output(w, k, STAGES[stages[k]])
+                if product is None: continue
+                extra = {l: t for l, t in int_inputs(product[0]).items() if l not in jobs[k]['attr']}
+                if extra:
+                    jobs[k]['attr'].update(extra)
+                    # A failed retry must not retain the first pass's incompatible input interface.
+                    for suffix in ('.spv', '.res.json'): os.unlink(os.path.join(w, k + suffix))
+                    again.append(k)
+            except Exception as e: failures[k] = str(e)
     if again:
         print(f'translating {len(again)} vertex shaders again with their integer inputs ...', flush=True)
         translate(again, f'translating {len(again):,} shaders again')
@@ -528,31 +618,47 @@ def main():
     if fetch1d not in ('off', 'buffer'): raise ValueError(f'android_fetch1d must be off or buffer: {fetch1d}')
     if fetch1d == 'buffer':
         again = []
-        for k in keys:
-            if k in failures: continue
-            try:
-                product = shader_products.output(w, k, STAGES[stages[k]])
-                if product is None: continue
-                slots = [s for s in product[1].get('fetch1d', ()) if str(s) not in jobs[k]['tex']]
-                if slots:
-                    jobs[k]['tex'] = {**jobs[k]['tex'], **{str(s): 'buffer' for s in slots}}
-                    for suffix in ('.spv', '.res.json'): os.unlink(os.path.join(w, k + suffix))
-                    again.append(k)
-            except Exception as e: failures[k] = str(e)
+        f1_items = [(k, STAGES[stages[k]]) for k in keys if k not in failures]
+        if f1_items and '_pool_map' in globals() and a.jobs > 1 and (hasattr(os, 'fork') or (globals().get('__name__') in ('__main__', 'shader_vk') and len(f1_items) >= 64)):
+            for k, found, err in _pool_map(_scan_fetch1d_one, f1_items, min(a.jobs, len(f1_items)), w):
+                if err is not None: failures[k] = err
+                elif found:
+                    slots = [s for s in found if str(s) not in jobs[k]['tex']]
+                    if slots:
+                        jobs[k]['tex'] = {**jobs[k]['tex'], **{str(s): 'buffer' for s in slots}}
+                        for suffix in ('.spv', '.res.json'): os.unlink(os.path.join(w, k + suffix))
+                        again.append(k)
+        else:
+            for k, st in f1_items:
+                try:
+                    product = shader_products.output(w, k, st)
+                    if product is None: continue
+                    slots = [s for s in product[1].get('fetch1d', ()) if str(s) not in jobs[k]['tex']]
+                    if slots:
+                        jobs[k]['tex'] = {**jobs[k]['tex'], **{str(s): 'buffer' for s in slots}}
+                        for suffix in ('.spv', '.res.json'): os.unlink(os.path.join(w, k + suffix))
+                        again.append(k)
+                except Exception as e: failures[k] = str(e)
         if again:
             print(f'translating {len(again)} shaders again with their 1D integer fetch slots as texture buffers (android_fetch1d buffer) ...', flush=True)
             translate(again, f'translating {len(again):,} shaders again (1D fetch slots)')
     # Standalone software GS passthrough needs only locations consumed by the bundle's fragment
     # shaders. Forwarding 16 vec4s plus built-ins exceeds a 64-component geometry input limit.
     # Guest reads used for culling remain tracked independently. XFB keeps the conservative path.
-    fragment_inputs = 0
-    for k in keys:
-        if stages[k] != 'ps' or k in failures: continue
-        try:
-            product = shader_products.output(w, k, STAGES[stages[k]])
-            if product is not None: fragment_inputs |= spirv_bindings(product[0])[2][1][0]
-        except Exception as e: failures[k] = str(e)
     geometry = [k for k in keys if stages[k] == 'gs' and not jobs[k].get('xfb') and k not in failures]
+    fragment_inputs = 0
+    if geometry:
+        ps_keys = [k for k in keys if stages[k] == 'ps' and k not in failures]
+        if ps_keys and '_pool_map' in globals() and a.jobs > 1 and (hasattr(os, 'fork') or (globals().get('__name__') in ('__main__', 'shader_vk') and len(ps_keys) >= 64)):
+            for k, mask, err in _pool_map(_scan_ps_one, ps_keys, min(a.jobs, len(ps_keys)), w):
+                if err is not None: failures[k] = err
+                else: fragment_inputs |= mask
+        else:
+            for k in ps_keys:
+                try:
+                    product = shader_products.output(w, k, STAGES[stages[k]])
+                    if product is not None: fragment_inputs |= spirv_bindings(product[0])[2][1][0]
+                except Exception as e: failures[k] = str(e)
     for k in geometry:
         jobs[k]['gs_passthrough_mask'] = fragment_inputs & 0xffff
         for suffix in ('.spv', '.res.json'):
@@ -600,4 +706,22 @@ def main():
           f'{f", {stored / 2**20:.1f} MB compressed" if ver > 1 else ""}); failed: {dict(fails)}; binding kinds: {dict(kinds_all)}')
     for e, n in errs.most_common(8): print(f'  translator: {n:5d}  {e}')
 
-main()
+if __name__ == '__main__':
+    import dmsh_facts, dmsh_chain   # noqa: E402  (DM_GAME picks the profile; kept out of spawned pool workers)
+    from shader_split import glslc_stage   # noqa: E402  (the package reader also recognizes headerless compute code)
+    ap = argparse.ArgumentParser()
+    ap.add_argument('pkg'); ap.add_argument('out')
+    ap.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
+    ap.add_argument('--keys', default='')
+    ap.add_argument('--dotnet', default=os.environ.get('DOTNET', 'dotnet'))
+    ap.add_argument('--report', help='write the expected and omitted shader inventory as JSON')
+    ap.add_argument('--capture', help='a folder of shaders captured at run time on the device (<key>.bin)')
+    ap.add_argument('--zstd', type=int, default=dmsv.LEVEL, help=f'zstd level of the SPIR-V in the bundle (default {dmsv.LEVEL}); 0: version 1, uncompressed')
+    ap.add_argument('--xlate', help="the translator (dmsh_xlate.dll) to run (default: the iOS chain's dm/gfx/tools/dmsh_xlate_bin; the porter builds one from the in-repo source)")
+    a = ap.parse_args()
+    GAME = dmsh_chain.load_game()
+    FACTS = dmsh_facts.load()
+    MAP = str(GAME.table('shader_map.tsv'))
+    XLATE_DLL = a.xlate or str(TOOLS / 'dmsh_xlate_bin/dmsh_xlate.dll')
+    SUBGROUP = int(GAME.get("android_subgroup_size", "128"))
+    main()

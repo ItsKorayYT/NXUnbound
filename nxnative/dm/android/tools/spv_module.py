@@ -2,7 +2,7 @@
 import struct
 
 
-def decode(data):
+def unpack_words(data):
     if len(data) < 20 or len(data) % 4:
         raise ValueError('truncated SPIR-V module')
     words = struct.unpack(f'<{len(data) // 4}I', data)
@@ -10,11 +10,17 @@ def decode(data):
         raise ValueError('invalid SPIR-V magic')
     if words[1] not in (0x10000, 0x10100, 0x10200, 0x10300):
         raise ValueError('SPIR-V version is incompatible with Vulkan 1.1')
+    return words
+
+
+def decode(data):
+    words = unpack_words(data)
     at = 5
     instructions = []
-    while at < len(words):
+    n = len(words)
+    while at < n:
         count = words[at] >> 16
-        if not count or at + count > len(words):
+        if not count or at + count > n:
             raise ValueError(f'invalid SPIR-V instruction at word {at}')
         instructions.append(words[at:at + count])
         at += count
