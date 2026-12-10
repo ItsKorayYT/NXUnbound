@@ -348,7 +348,7 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
         int on = atomic_load_explicit(&fp16_on, memory_order_relaxed);
         if (on < 0) {
             const char *e = getenv("DM_VK_FP16_CLAMP");
-            on = !(e && !strcmp(e, "0"));
+            on = !(e && !atoi(e));
             atomic_store_explicit(&fp16_on, on, memory_order_relaxed);
         }
         if (on) {

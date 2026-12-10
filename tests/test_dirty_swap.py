@@ -55,6 +55,7 @@ static void retire_stage(void);
 DIRTY
 static int fail_fixed = -1;   // the n-th fixed mapping in gfx_vk_core.c's zc_fill fails (0: the next one)
 static void *checked_mmap(void *a, size_t n, int prot, int flags, int f, off_t off) { if ((flags & MAP_FIXED) && fail_fixed >= 0 && fail_fixed-- == 0) { errno = ENOMEM; return MAP_FAILED; } return mmap(a, n, prot, flags, f, off); }
+static struct { struct { uint32_t vendorID; } props; } V;
 #define mmap checked_mmap
 ZCFILL
 #undef mmap
@@ -124,7 +125,7 @@ static void nest_run(int fail, int *rc) {   // a lazy pool with two pools inside
         uint8_t *t = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED, fdi, o); assert(t != MAP_FAILED); memcpy(t, at, n); munmap(t, n);
         assert(mmap(at, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fdi, o) == at);
     }
-    zcin_t in = {nr, 2}; zcfill_t f = {fd, 0, NULL, PROT_READ, &in};
+    zcin_t in = {nr, 2}; zcfill_t f = {fd, 0, NULL, PROT_READ, &in, 0};
     nvn_dirty_add_range(mem, len);
     pthread_t t; assert(pthread_create(&t, NULL, writer, NULL) == 0);
     usleep(2000);

@@ -112,14 +112,8 @@ static void copy_b2t(const p_copy_b2t *c, int to_texture) {
                     size_t total_bc = tight_slice * depth;
                     VkBuffer sb; VkDeviceSize so;
                     uint8_t *dst_bc = vk_scratch(total_bc, 16, &sb, &so);
-                    if (!sparse_src && !ubd_ovl && pitch == tight && slice == tight_slice) {
-                        memcpy(dst_bc, (const void *)(uintptr_t)c->src, total_bc);
-                        src_b = sb; src_o = so; src_slice = tight_slice; staged_ok = 1;
-                    } else if (!sparse_src && !ubd_ovl) {
-                        const uint8_t *src_p = (const uint8_t *)(uintptr_t)c->src;
-                        for (uint32_t z = 0; z < depth; z++)
-                            for (size_t y = 0; y < (size_t)rows; y++)
-                                memcpy(dst_bc + (size_t)z * tight_slice + y * tight, src_p + (size_t)z * slice + y * pitch, tight);
+                    if (pitch == tight && slice == tight_slice && span >= total_bc) {
+                        vk_ubd_read(c->src, total_bc, dst_bc);
                         src_b = sb; src_o = so; src_slice = tight_slice; staged_ok = 1;
                     } else {
                         uint8_t *raw = malloc((size_t)span);
@@ -163,18 +157,11 @@ static void copy_b2t(const p_copy_b2t *c, int to_texture) {
             }
         }
         if (!gpu_bc_done) {
-            const uint8_t *src_bytes = NULL;
-            uint8_t *raw = NULL;
-            if (!sparse_src && !ubd_ovl) {
-                src_bytes = (const uint8_t *)(uintptr_t)c->src;
-            } else {
-                raw = malloc((size_t)span);
-                if (!raw) { VKRED_ONCE(75, "BC buffer ↔ texture copy could not allocate a CPU snapshot: skipped"); return; }
-                vk_ubd_read(c->src, span, raw);
-                src_bytes = raw;
-            }
+            uint8_t *raw = malloc((size_t)span);
+            if (!raw) { VKRED_ONCE(75, "BC buffer ↔ texture copy could not allocate a CPU snapshot: skipped"); return; }
+            vk_ubd_read(c->src, span, raw);
             VkBuffer sb; VkDeviceSize so; uint8_t *p = vk_scratch(out * depth, 16, &sb, &so);
-            for (uint32_t z = 0; z < depth; z++) vk_bc_decode(f, src_bytes + (size_t)z * slice, pitch, w, h, 1, p + (size_t)z * out);
+            for (uint32_t z = 0; z < depth; z++) vk_bc_decode(f, raw + (size_t)z * slice, pitch, w, h, 1, p + (size_t)z * out);
             free(raw); b = sb; r.bufferOffset = so; r.bufferRowLength = 0; r.bufferImageHeight = 0;
         }
     } else r.bufferOffset = o;

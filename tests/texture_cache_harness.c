@@ -13,8 +13,9 @@ typedef int pthread_mutex_t;
 #define pthread_mutex_unlock(p) ((void)(p))
 typedef struct { int depth,stencil,vk; } vkfmt_t;
 typedef struct vkimg {
-    uint64_t pool,used,pkg_used,pkg_vgen,pkg_stamp,pkg_seen,pkg_hash;
+    uint64_t pool,used,pkg_used,pkg_vgen,pkg_stamp,pkg_seen,pkg_hash,dev_bytes,zero_ref_frame;
     int64_t off,size; int flags,looked,packaged,pkg_sparse,pkg_released,gpu_w;
+    uint8_t ref_sticky;
     const void *pkg_span,*pkg_mem,*lin_mem;size_t pkg_len,lin_len;
     void *img,*mem,*sub,*full;
     struct vkimg *bc_draw; // No compressed-format stand-in in this family fixture.
@@ -57,6 +58,7 @@ static void nvn_dirty_protect(const void *mem,size_t size) {(void)mem;(void)size
 /* CACHE KEYS */
 /* CACHE LIFETIME */
 /* LOOKUP */
+static void tex_release_drop_pool_refs(uint64_t pool) {(void)pool;}
 /* DROP POOL */
 static uint8_t storage[4096]={0x83};
 static pool_t pool={.mem=storage};
@@ -145,6 +147,6 @@ int main(void) {
     a.d.samples=b.d.samples=4;assert(!same(a,b));a.d.samples=b.d.samples=0;
     a.d.target=b.d.target=NVN_TEXTURE_TARGET_3D;assert(!same(a,b));
     a.d.target=b.d.target=NVN_TEXTURE_TARGET_CUBEMAP;assert(!same(a,b));
-    reset();free(g_by_key.keys);free(g_by_key.vals);free(g_by_serial.keys);free(g_by_serial.vals);
+    reset();free(g_by_key.keys);free(g_by_key.vals);free(g_by_serial.keys);free(g_by_serial.vals);free(g_poref.keys);free(g_poref.vals);
     assert(created==dropped);puts("family pairs, metadata peers, upload visibility, closure and unique retirement passed");
 }

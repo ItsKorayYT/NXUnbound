@@ -105,7 +105,7 @@ typedef struct { uint32_t width, height, layers, format; uint64_t usage; uint32_
 #define AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER 16777216
 #define POOL_USAGE VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
 typedef struct { VkBuffer buf; VkDeviceMemory mem; AHardwareBuffer *ahb; int zero_copy, wc_coherent; uint64_t boff; void *slab; uint32_t slot; uint64_t left; } vkpool_t;
-static struct { VkDevice dev; } V;
+static struct { VkDevice dev; struct { uint32_t vendorID; } props; } V;
 static int failure, released, closed, destroyed, freed, messages, swaps, anon, moved, allocs, quiet_rc, quiets, fixed_prot = PROT_READ | PROT_WRITE;
 typedef struct slab_t { int fd; uint8_t *map; VkBuffer buf; uint64_t slot_bytes; } slab_t;   // no slab and no kept buffer here: a hardware buffer of its own
 typedef struct { AHardwareBuffer *ahb; VkBuffer buf; VkDeviceMemory mem; } zcfree_t;

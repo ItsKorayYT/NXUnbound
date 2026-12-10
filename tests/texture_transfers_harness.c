@@ -45,6 +45,7 @@ static void vk_end_pass(void) {}
 static void vk_watch(const vkimg_t *im,const char *why) {(void)im;(void)why;}
 static VkCommandBuffer vk_cmd(void) {return (VkCommandBuffer)(uintptr_t)1;}
 static void vk_tex_prepare(VkCommandBuffer cb,vkimg_t *im) {(void)cb;(void)im;}
+static void vk_tex_mark_gpu_level(vkimg_t *im,const tex_t *t,uint32_t lv) {(void)im;(void)t;(void)lv;}
 static void vk_img_barrier_all(VkCommandBuffer cb) {(void)cb;barriers++;}
 static uint32_t vk_mem_type(uint32_t bits,VkMemoryPropertyFlags want,VkMemoryPropertyFlags avoid) {(void)bits;(void)want;(void)avoid;return 0;}
 static void vkGetPhysicalDeviceFormatProperties(VkPhysicalDevice p,VkFormat f,VkFormatProperties *o) {
