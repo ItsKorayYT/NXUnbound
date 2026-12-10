@@ -5,14 +5,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ---
 
-## [Unreleased]
+## [0.6.3] — 2026-12-10
 
-### Kirby Launch Crash Fix
-- **Automatic system font for Kirby's Return to Dream Land Deluxe (`porter/fontcheck.py`, `porter/pipeline.py`, `gui/app.py`, `porter/recommend.py`, `porter/config.py`):** The game looks up the glyph U+25A1 in the standard shared font at start and crashes about two seconds after launch with a font that lacks it, such as Android's Roboto, which is what a package built without `--firmware` or `--shared-font` used. For games whose profile lists the shared fonts as system data, the port now uses the firmware's console fonts, then a `--shared-font` or the saved `shared_font` setting, then a `.ttf` with that glyph found among the PC's own fonts. A font without the glyph is rejected.
-- **Builds without a working font are blocked:** When none is found, the port stops with an explanation instead of producing a package that crashes on launch. The desktop app shows the chosen font on the game card, shows a red "Cannot build" warning, and disables **Build package**. The System font field shows the automatic choice.
-- **Clearer system-data warning:** The Performance preset box no longer asks for firmware or a shared font when the font is already handled; it warns only for other system data (such as Mii models) or when no font works.
-- **Note:** A font picked from the PC is copied into your own data pack. It is not shipped with the tool, and packages built this way should not be redistributed.
-- **Unchanged Android runtime:** No changes to the native C/Vulkan runtime, NXPack format, or game profiles.
+### Yoshi's Crafted World Bring-Up, Mali Vulkan/Memory/Audio Fixes & Automatic Workspace Cleanup
+- **Playable profile for *Yoshi's Crafted World* (`01006000040C2000`):** Added profile (`games/01006000040C2000/android.tsv`, `data/nxunbound_compat.json`) verified at locked 60 FPS with 0 glitches on Dimensity 9500 (ARM Mali-G1-Ultra MC12, Vulkan 1.3.305, driver 54.1.0, Android 16).
+- **Vulkan & Mali runtime improvements (`nxnative/dm/android/`):**
+  - **FP16 render-target clamping (`DM_VK_FP16_CLAMP`, default on):** Clamps fragment outputs targeting `R16*_SFLOAT` attachments to finite half-float range in SPIR-V so Mali GPUs never propagate `NaN`/`Inf` into bloom/post-process passes.
+  - **GPU compute BC decode in `copy_b2t`:** Routes Mali block-compressed buffer-to-texture uploads directly through GPU compute BC1–BC5/BC7 decoding, cutting UE4 stage-load CPU decode stalls from ~6.5 s to ~1.5 s.
+  - **Texture VRAM & memory-pool reclamation (`DM_VK_TEX_BUDGET_MB`, `vk_tex_sweep`, `vk_imgblk_trim`, `vk_zcf_trim`):** Tracks live `(pool, off)` texture references to reclaim finalized idle images, enforces a GPU texture budget on pure-packaged textures, and frees idle zero-copy AHB pools and empty image memory blocks — reducing sustained UE4 PSS from ~5.4 GB (OOM) to ~3.84 GB.
+  - **Mali lazy zero-copy cache-clean & AudioOut multi-release:** Flushes ARM64 CPU caches (`DC CVAC` + `DSB ISH`) when backing cached AHB pools mid-submission, defaults lazy backing to non-buffer pools, and fixes multi-buffer `AudioOut` release queue stalls.
+- **Shader translation speed & correctness (`nxnative/dm/gfx/shaders/`):** Fixed `int_inputs` mask handling and `BranchElimination` SSA rewrites, and sped up Vulkan shader bundle builds.
+- **Automatic intermediate build/stage cleanup (`packaging/prune_workspace.py`, `porter/pipeline.py`, `packaging/build_bundle.py`):** Automatically cleans up temporary build/stage directories after packaging and adds a workspace pruning tool.
+- **Kirby automatic system font & build guard (`porter/fontcheck.py`, `porter/pipeline.py`, `gui/app.py`, `porter/recommend.py`, `porter/config.py`):** Automatically selects a font containing glyph U+25A1 (console firmware → `--shared-font` / saved `shared_font` → PC `.ttf`) for games requiring the standard shared font and blocks builds when none is available instead of producing a crashing package.
+- **Release tooling (`packaging/publish_release.py`):** Match untagged draft releases by title during resumable uploads.
 
 ---
 

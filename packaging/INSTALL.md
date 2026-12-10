@@ -3,12 +3,12 @@
 **NXUnbound** (*Native execution. Beyond boundaries.*) ports your own legally dumped Nintendo Switch games into standalone native Android apps. Release bundles are self-contained—no Python or `pip` installation is required.
 
 ### What You Need
-- **Desktop (Prebuilt `v0.6.2` releases):**
+- **Desktop (Prebuilt `v0.6.3` releases):**
   - **Windows x64:** Windows 10 or 11 (x64) with the [Microsoft Visual C++ v14 x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/) and ~30 GB free disk space.
   - **Linux x64 (AppImage):** x86_64 Linux desktop with **glibc 2.34+** (e.g. Ubuntu 22.04+, Debian 12+, Fedora 35+, Arch Linux, AlmaLinux/RHEL 9+), standard system X11/Wayland graphics libraries (`libxcb-cursor0` on Ubuntu/Debian for X11 sessions), and ~30 GB free disk space.
   - **macOS (Apple silicon) / Linux arm64:** Build from source (`python -m pip install -r requirements.txt && python -m gui`).
 - **Android Device:** ARM64 Android 10+ (API 29+) device with Vulkan 1.3 support. **ARM Mali-G1-Ultra MC12 (Dimensity 9500, stock Vulkan `54.1.0`, Android 16)** is currently the sole physically NXUnbound-verified reference device; other Mali GPUs (including Dimensity 7400 Ultra / Mali-G615 MC2), Adreno, and Xclipse devices are either untested by NXUnbound or rely on inherited upstream `nx2android` profiles.
-- **ADB-Free Phone Installs (Optional Companion App):** Install **`NXUnboundInstaller-v0.6.2.apk`** on your Android phone to install `.nxpack` files directly on-device with no USB debugging, `adb`, root, or manual `Android/data` placement.
+- **ADB-Free Phone Installs (Optional Companion App):** Install **`NXUnboundInstaller-v0.6.3.apk`** on your Android phone to install `.nxpack` files directly on-device with no USB debugging, `adb`, root, or manual `Android/data` placement.
 - **Your Own Game Files & Keys:** Game dump (`NSP`, `XCI`, `NSZ`, or `XCZ`) and `prod.keys` dumped from your own Switch. NXUnbound never ships or downloads game files, keys, or firmware.
 
 ---
@@ -16,7 +16,7 @@
 ## 1. Verify & Launch NXUnbound
 
 Verify your download against `SHA256SUMS.txt` before running:
-- **Windows (PowerShell):** `(Get-FileHash nxunbound-v0.6.2-windows-x64.zip).Hash`
+- **Windows (PowerShell):** `(Get-FileHash nxunbound-v0.6.3-windows-x64.zip).Hash`
 - **Linux:** `sha256sum -c --ignore-missing SHA256SUMS.txt`
 
 Then launch:

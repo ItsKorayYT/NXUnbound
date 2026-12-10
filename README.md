@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ItsKorayYT/NXUnbound/releases/tag/v0.6.2"><img alt="Release: v0.6.2" src="https://img.shields.io/badge/Release-v0.6.2-8B5CF6?style=for-the-badge"></a>
+  <a href="https://github.com/ItsKorayYT/NXUnbound/releases/tag/v0.6.3"><img alt="Release: v0.6.3" src="https://img.shields.io/badge/Release-v0.6.3-8B5CF6?style=for-the-badge"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0-only" src="https://img.shields.io/badge/License-GPL--3.0--only-181826?style=for-the-badge&labelColor=0E0E15"></a>
   <img alt="Target: Android ARM64 Vulkan 1.3" src="https://img.shields.io/badge/Android-ARM64%20%C2%B7%20Vulkan%201.3-181826?style=for-the-badge&labelColor=0E0E15">
   <img alt="Desktop: Windows and Linux" src="https://img.shields.io/badge/Desktop-Windows%20%C2%B7%20Linux-181826?style=for-the-badge&labelColor=0E0E15">
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ItsKorayYT/NXUnbound/releases/tag/v0.6.2"><strong>Download v0.6.2</strong></a> ·
+  <a href="https://github.com/ItsKorayYT/NXUnbound/releases/tag/v0.6.3"><strong>Download v0.6.3</strong></a> ·
   <a href="docs/ADB_FREE_INSTALL.md"><strong>ADB-Free Install</strong></a> ·
   <a href="docs/COMPATIBILITY_MATRIX.md"><strong>Compatibility Matrix</strong></a> ·
   <a href="docs/TESTED_DEVICES.md">Tested Devices</a> ·
@@ -88,7 +88,7 @@ Other ARM Mali GPUs (including Dimensity 7400 Ultra / Mali-G615 MC2), Qualcomm A
 
 ## Getting Started
 
-1. Download the Windows x64 ZIP or Linux x64 AppImage (and optional `NXUnboundInstaller-v0.6.2.apk` for ADB-free phone installs) from [Releases](https://github.com/ItsKorayYT/NXUnbound/releases/tag/v0.6.2) and verify against `SHA256SUMS.txt`.
+1. Download the Windows x64 ZIP or Linux x64 AppImage (and optional `NXUnboundInstaller-v0.6.3.apk` for ADB-free phone installs) from [Releases](https://github.com/ItsKorayYT/NXUnbound/releases/tag/v0.6.3) and verify against `SHA256SUMS.txt`.
 2. Open **Setup & Tools** to download Android NDK r27c, .NET SDK 10, and `adb`, then select your own `prod.keys`.
 3. Select your legally dumped Switch game in **Port Game**, choose **NXPack (`.nxpack`)**, **Standalone APK** (small games ≤ 1.77 GiB), or **Standard (APK + Data)**, and click **Port Game**.
 4. Transfer the `.nxpack` file to your Android phone and open it with **NXUnbound Installer** (no USB debugging or ADB required), or install over USB with **Install on Device**.
