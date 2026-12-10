@@ -111,6 +111,8 @@ jobs:
       - run: python packaging/build_bootloader.py
       - run: python -m unittest discover tests
       - name: Build Windows x64 ZIP and source tarball
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           extra=""
           if [ "${{ inputs.include_third_party_sources }}" = "true" ]; then
@@ -167,6 +169,8 @@ jobs:
       - run: python3 -m pip install -r packaging/linux-x64-requirements.txt
       - run: python3 -m unittest discover tests
       - name: Build Linux x64 AppImage
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           extra=""
           if [ "${{ inputs.include_third_party_sources }}" = "true" ]; then

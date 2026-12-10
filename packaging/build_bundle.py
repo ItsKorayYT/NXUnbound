@@ -221,14 +221,17 @@ def verify_clean_build_runtime(executable=None, base_prefix=None, ssl_file=None)
 def verify_frozen_https(exe_path, live_https=False):
     """Verify the frozen executable initializes verified TLS and optionally passes live HTTPS checks."""
     probe_lines = [
-        'import json, socket, ssl, sys, urllib.request',
+        'import json, os, socket, ssl, sys, urllib.request',
         'ctx = ssl.create_default_context()',
         'assert ctx.verify_mode == ssl.CERT_REQUIRED, f"unexpected verify_mode={ctx.verify_mode!r}"',
         'assert ctx.check_hostname is True, f"unexpected check_hostname={ctx.check_hostname!r}"',
     ]
     if live_https:
         probe_lines.extend([
-            'req = urllib.request.Request("https://api.github.com/repos/ItsKorayYT/NXUnbound", headers={"User-Agent": "NXUnbound-Packaging-Check/1.0"})',
+            'hdrs = {"User-Agent": "NXUnbound-Packaging-Check/1.0"}',
+            'tok = os.environ.get("GITHUB_TOKEN", "").strip()',
+            'if tok: hdrs["Authorization"] = f"Bearer {tok}"',
+            'req = urllib.request.Request("https://api.github.com/repos/ItsKorayYT/NXUnbound", headers=hdrs)',
             'with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:',
             '    assert resp.status == 200, f"unexpected HTTPS status {resp.status}"',
             'try:',

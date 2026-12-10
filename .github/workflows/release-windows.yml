@@ -52,6 +52,8 @@ jobs:
       - run: python packaging/build_bootloader.py
       - run: python -m unittest discover tests
       - name: Build Windows bundle
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           extra=""
           if [ "${{ inputs.include_third_party_sources }}" = "true" ]; then

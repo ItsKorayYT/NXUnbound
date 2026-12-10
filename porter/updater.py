@@ -51,13 +51,20 @@ def _require_https(url):
 
 class _HttpsRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        _require_https(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        target = _require_https(newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None and (target.hostname or '').lower() != 'api.github.com':
+            redirected.remove_header('Authorization')
+        return redirected
 
 
 def _open(url, accept, timeout):
-    _require_https(url)
-    req = urllib.request.Request(url, headers={'User-Agent': f'NXUnbound/{__version__}', 'Accept': accept})
+    parsed = _require_https(url)
+    headers = {'User-Agent': f'NXUnbound/{__version__}', 'Accept': accept}
+    token = os.environ.get('GITHUB_TOKEN', '').strip()
+    if token and (parsed.hostname or '').lower() == 'api.github.com':
+        headers['Authorization'] = f'Bearer {token}'
+    req = urllib.request.Request(url, headers=headers)
     return urllib.request.build_opener(_HttpsRedirect()).open(req, timeout=timeout)
 
 
